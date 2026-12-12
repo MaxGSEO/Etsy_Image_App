@@ -518,13 +518,205 @@ button, .upload-trigger {
 /* Forms */
 .form-group { display: flex; flex-direction: column; gap: 6px; }
 .form-group label { font-size: 12px; font-weight: 500; color: var(--text-muted); }
-textarea, select {
+textarea, select, .text-input {
   width: 100%; background: rgba(15, 11, 8, 0.58); border: 1px solid var(--border);
   border-radius: var(--radius-md); color: var(--text-main); font-family: inherit;
   font-size: 12.5px; padding: 9px 11px; resize: vertical; line-height: 1.45;
 }
-textarea:focus, select:focus {
+textarea:focus, select:focus, .text-input:focus {
   outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(243, 200, 139, 0.16);
+}
+
+.sku-preview {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--accent);
+  opacity: 0.9;
+}
+
+.filename-chip {
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  max-width: 210px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filename-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.gallery-select {
+  width: auto;
+  min-width: 145px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 245, 230, 0.08);
+  flex-wrap: wrap;
+}
+
+.bulk-left, .bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.selection-count {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.selection-count.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ghost-btn.compact-sm {
+  padding: 5px 11px;
+  font-size: 11.5px;
+}
+
+.danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(220, 76, 65, 0.22);
+  border: 1px solid rgba(244, 118, 102, 0.55);
+  color: #ffd0c9;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.danger-btn:hover {
+  background: rgba(220, 76, 65, 0.38);
+  color: #fff;
+}
+
+.g-card.is-selected {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px rgba(243, 200, 139, 0.48), 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+
+.g-select-box {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(16, 12, 8, 0.78);
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  color: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  z-index: 4;
+  backdrop-filter: blur(6px);
+}
+
+.g-select-box:hover {
+  border-color: var(--accent);
+}
+
+.g-card.is-selected .g-select-box {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1c140c;
+}
+
+.g-filename {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.g-sku-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(243, 200, 139, 0.16);
+  color: var(--accent);
+  border: 1px solid rgba(243, 200, 139, 0.3);
+}
+
+/* Small Modal (Rename) */
+.small-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.small-modal-card {
+  position: relative;
+  z-index: 2;
+  width: min(440px, 100%);
+  padding: 22px 22px 20px;
+  border-radius: 20px;
+  background: rgba(26, 20, 14, 0.96);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.small-modal-card h3 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.rename-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rename-ext {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
 }
 select { cursor: pointer; }
 input[type="range"] { width: 100%; accent-color: var(--accent); }

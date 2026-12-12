@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,31 @@ OUTPUTS_DIR = DATA_DIR / "outputs"
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def sanitize_product_id(raw: Optional[str]) -> str:
+    """Normalize a product SKU/ID into a clean filename-safe prefix."""
+    if not raw:
+        return ""
+    cleaned = re.sub(r"\s+", "-", raw.strip())
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "", cleaned)
+    cleaned = re.sub(r"[-_]{2,}", "-", cleaned).strip("-_")
+    return cleaned[:64]
+
+
+def sanitize_filename_stem(raw: Optional[str]) -> str:
+    """Normalize a user-provided filename (without extension) into a safe filename stem."""
+    if not raw:
+        return ""
+    stem = raw.strip()
+    if stem.lower().endswith(".png"):
+        stem = stem[:-4]
+    elif stem.lower().endswith(".jpg") or stem.lower().endswith(".jpeg"):
+        stem = stem.rsplit(".", 1)[0]
+    stem = re.sub(r"\s+", "_", stem.strip())
+    stem = re.sub(r"[^A-Za-z0-9_-]", "", stem)
+    stem = re.sub(r"[-_]{2,}", "_", stem).strip("-_")
+    return stem[:96]
 
 
 def get_conn() -> sqlite3.Connection:
@@ -35,6 +61,7 @@ def init_db() -> None:
                 root_id TEXT NOT NULL,
                 parent_id TEXT,
                 version_number INTEGER NOT NULL DEFAULT 1,
+                product_id TEXT NOT NULL DEFAULT '',
                 label TEXT NOT NULL DEFAULT '',
                 operation TEXT NOT NULL DEFAULT 'upload',
                 prompt TEXT NOT NULL DEFAULT '',
@@ -54,9 +81,16 @@ def init_db() -> None:
             )
             """
         )
+
+        # Lightweight schema migration for existing studio.db files
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(images)").fetchall()}
+        if "product_id" not in cols:
+            conn.execute("ALTER TABLE images ADD COLUMN product_id TEXT NOT NULL DEFAULT ''")
+
         conn.execute("CREATE INDEX IF NOT EXISTS idx_images_root ON images(root_id, version_number)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_images_created ON images(created_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_images_review ON images(flagged, review_status, rating)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_images_product ON images(product_id)")
         conn.commit()
 
     sync_untracked_outputs()
@@ -94,18 +128,49 @@ def sync_untracked_outputs() -> None:
             conn.execute(
                 """
                 INSERT OR IGNORE INTO images (
-                    id, root_id, parent_id, version_number, label, operation,
+                    id, root_id, parent_id, version_number, product_id, label, operation,
                     width, height, transparent, created_at
-                ) VALUES (?, ?, NULL, 1, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, NULL, 1, '', ?, ?, ?, ?, ?, ?)
                 """,
                 (img_id, img_id, lbl, op, w, h, 1 if has_alpha else 0, mtime_iso),
             )
         conn.commit()
 
 
+def next_product_filename(product_id: str, ext: str = ".png") -> str:
+    """Return the next available sequential filename like '<product_id>_01.png'."""
+    clean_pid = sanitize_product_id(product_id)
+    if not clean_pid:
+        raise ValueError("Invalid product ID.")
+
+    pattern = re.compile(rf"^{re.escape(clean_pid)}_(\d+){re.escape(ext)}$", re.IGNORECASE)
+    max_num = 0
+
+    with get_conn() as conn:
+        rows = conn.execute("SELECT id FROM images WHERE id LIKE ?", (f"{clean_pid}_%",)).fetchall()
+        for r in rows:
+            m = pattern.match(r["id"])
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+
+    if OUTPUTS_DIR.exists():
+        for p in OUTPUTS_DIR.iterdir():
+            m = pattern.match(p.name)
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+
+    next_num = max_num + 1
+    candidate = f"{clean_pid}_{next_num:02d}{ext}"
+    while (OUTPUTS_DIR / candidate).exists():
+        next_num += 1
+        candidate = f"{clean_pid}_{next_num:02d}{ext}"
+    return candidate
+
+
 def _row_to_dict(row: sqlite3.Row, version_count: Optional[int] = None) -> Dict[str, Any]:
     d = dict(row)
     d["image_id"] = d["id"]
+    d["filename"] = d["id"]
     d["url"] = f"/api/outputs/{d['id']}"
     d["flagged"] = bool(d["flagged"])
     d["transparent"] = bool(d["transparent"])
@@ -124,6 +189,7 @@ def create_image_record(
     label: str,
     operation: str,
     parent_id: Optional[str] = None,
+    product_id: str = "",
     prompt: str = "",
     component_title: str = "",
     model: str = "",
@@ -131,14 +197,17 @@ def create_image_record(
     transparent: bool = False,
     estimated_cost_usd: float = 0.0,
 ) -> Dict[str, Any]:
+    clean_pid = sanitize_product_id(product_id)
     with get_conn() as conn:
         root_id = image_id
         version_number = 1
 
         if parent_id:
-            parent = conn.execute("SELECT root_id FROM images WHERE id = ?", (parent_id,)).fetchone()
+            parent = conn.execute("SELECT root_id, product_id FROM images WHERE id = ?", (parent_id,)).fetchone()
             if parent:
                 root_id = parent["root_id"]
+                if not clean_pid and parent["product_id"]:
+                    clean_pid = parent["product_id"]
                 max_v = conn.execute(
                     "SELECT COALESCE(MAX(version_number), 0) AS mv FROM images WHERE root_id = ?",
                     (root_id,),
@@ -149,16 +218,17 @@ def create_image_record(
         conn.execute(
             """
             INSERT INTO images (
-                id, root_id, parent_id, version_number, label, operation,
+                id, root_id, parent_id, version_number, product_id, label, operation,
                 prompt, component_title, model, image_size,
                 width, height, transparent, estimated_cost_usd, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 image_id,
                 root_id,
                 parent_id,
                 version_number,
+                clean_pid,
                 label,
                 operation,
                 prompt,
@@ -212,17 +282,23 @@ def list_images(
     review_status: str = "all",
     min_rating: int = 0,
     root_id: Optional[str] = None,
+    product_id: Optional[str] = None,
     search: str = "",
     latest_per_group: bool = False,
 ) -> Dict[str, Any]:
     with get_conn() as conn:
-        # Version counts per root_id
         counts = {
             r["root_id"]: r["c"]
             for r in conn.execute("SELECT root_id, COUNT(*) AS c FROM images GROUP BY root_id").fetchall()
         }
 
-        # Global stats (unfiltered)
+        product_ids = [
+            r["product_id"]
+            for r in conn.execute(
+                "SELECT DISTINCT product_id FROM images WHERE product_id != '' ORDER BY product_id ASC"
+            ).fetchall()
+        ]
+
         stats_row = conn.execute(
             """
             SELECT
@@ -250,10 +326,15 @@ def list_images(
         if root_id:
             clauses.append("root_id = ?")
             params.append(root_id)
+        if product_id:
+            clauses.append("product_id = ?")
+            params.append(product_id)
         if search.strip():
             like = f"%{search.strip()}%"
-            clauses.append("(label LIKE ? OR prompt LIKE ? OR review_note LIKE ? OR component_title LIKE ?)")
-            params.extend([like, like, like, like])
+            clauses.append(
+                "(id LIKE ? OR product_id LIKE ? OR label LIKE ? OR prompt LIKE ? OR review_note LIKE ? OR component_title LIKE ?)"
+            )
+            params.extend([like, like, like, like, like, like])
 
         if latest_per_group:
             clauses.append(
@@ -271,6 +352,7 @@ def list_images(
 
         return {
             "images": items,
+            "product_ids": product_ids,
             "stats": {
                 "total": int(stats_row["total"] or 0),
                 "groups": int(stats_row["groups"] or 0),
@@ -303,6 +385,7 @@ def update_review(
     rating: Optional[int] = None,
     review_note: Optional[str] = None,
     label: Optional[str] = None,
+    product_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     updates: List[str] = []
     params: List[Any] = []
@@ -326,6 +409,9 @@ def update_review(
     if label is not None and label.strip():
         updates.append("label = ?")
         params.append(label.strip())
+    if product_id is not None:
+        updates.append("product_id = ?")
+        params.append(sanitize_product_id(product_id))
 
     if not updates:
         return get_image_record(image_id)
@@ -339,13 +425,60 @@ def update_review(
     return get_image_record(image_id)
 
 
+def rename_image_record(old_id: str, new_name_raw: str) -> Dict[str, Any]:
+    """Atomically rename both the file on disk and all lineage references in SQLite."""
+    stem = sanitize_filename_stem(new_name_raw)
+    if not stem:
+        raise ValueError("Please provide a valid filename using letters, numbers, hyphens, or underscores.")
+
+    old_path = OUTPUTS_DIR / old_id
+    if not old_path.exists():
+        raise FileNotFoundError("Original image file not found on disk.")
+
+    ext = old_path.suffix.lower() or ".png"
+    new_id = f"{stem}{ext}"
+
+    if new_id == old_id:
+        rec = get_image_record(old_id)
+        if not rec:
+            raise FileNotFoundError("Image not found in database.")
+        return rec
+
+    new_path = OUTPUTS_DIR / new_id
+    if new_path.exists():
+        raise FileExistsError(f"A file named '{new_id}' already exists.")
+
+    with get_conn() as conn:
+        existing = conn.execute("SELECT id FROM images WHERE id = ?", (new_id,)).fetchone()
+        if existing:
+            raise FileExistsError(f"An image named '{new_id}' already exists in the database.")
+        old_row = conn.execute("SELECT * FROM images WHERE id = ?", (old_id,)).fetchone()
+        if not old_row:
+            raise FileNotFoundError("Image not found in database.")
+
+        # Rename file on disk first; roll back if DB update fails
+        old_path.rename(new_path)
+        try:
+            conn.execute("UPDATE images SET id = ? WHERE id = ?", (new_id, old_id))
+            conn.execute("UPDATE images SET root_id = ? WHERE root_id = ?", (new_id, old_id))
+            conn.execute("UPDATE images SET parent_id = ? WHERE parent_id = ?", (new_id, old_id))
+            conn.commit()
+        except Exception:
+            if new_path.exists() and not old_path.exists():
+                new_path.rename(old_path)
+            raise
+
+    rec = get_image_record(new_id)
+    assert rec is not None
+    return rec
+
+
 def delete_image_record(image_id: str) -> bool:
     with get_conn() as conn:
         row = conn.execute("SELECT id, root_id FROM images WHERE id = ?", (image_id,)).fetchone()
         if not row:
             return False
 
-        # If deleting a root that has children, promote earliest remaining child to root_id
         children = conn.execute(
             "SELECT id FROM images WHERE root_id = ? AND id != ? ORDER BY version_number ASC",
             (row["root_id"], image_id),

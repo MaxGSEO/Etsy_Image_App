@@ -3,6 +3,7 @@ const state = {
   activeTool: 'generate',
   currentImage: null,
   allImages: [], // Full list from SQLite DB
+  productIds: [],
   currentLineage: [], // Versions for currentImage.root_id
   stats: { total: 0, groups: 0, flagged: 0, approved: 0, rating_3: 0, total_cost_usd: 0 },
   componentsByImage: {},
@@ -18,16 +19,20 @@ const state = {
   references: [],
   busy: false,
 
-  // Gallery filters and Lightbox state
+  // Gallery filters, multiselect, rename modal, and Lightbox state
   galleryFilters: {
     flaggedOnly: false,
     reviewStatus: 'all', // 'all' | 'approved' | 'pending'
     minRating: 0,
     latestOnly: false,
+    productId: '',
     search: '',
     rootId: null,
   },
   galleryItems: [],
+  selectedIds: new Set(),
+  lastSelectedIndex: -1,
+  renameTargetId: null,
   lightboxIndex: -1,
 };
 
@@ -84,12 +89,16 @@ const el = {
   // Stage Review Bar
   stageReviewBar: document.getElementById('stageReviewBar'),
   stageVersionChip: document.getElementById('stageVersionChip'),
+  stageFilenameBtn: document.getElementById('stageFilenameBtn'),
   stageFlagBtn: document.getElementById('stageFlagBtn'),
   stageOkBtn: document.getElementById('stageOkBtn'),
   stageStars: document.getElementById('stageStars'),
   stageReviewNote: document.getElementById('stageReviewNote'),
 
   // Generate panel
+  genProductId: document.getElementById('genProductId'),
+  productFilenamePreview: document.getElementById('productFilenamePreview'),
+  productIdDatalist: document.getElementById('productIdDatalist'),
   btnClearRefs: document.getElementById('btnClearRefs'),
   btnAddCurrentAsRef: document.getElementById('btnAddCurrentAsRef'),
   refDropzone: document.getElementById('refDropzone'),
@@ -155,6 +164,7 @@ const el = {
 
   // Gallery & Team View
   galleryStatsText: document.getElementById('galleryStatsText'),
+  filterProductId: document.getElementById('filterProductId'),
   filterFlaggedBtn: document.getElementById('filterFlaggedBtn'),
   flaggedCountBadge: document.getElementById('flaggedCountBadge'),
   filterStatusGroup: document.getElementById('filterStatusGroup'),
@@ -162,6 +172,14 @@ const el = {
   filterLatestOnly: document.getElementById('filterLatestOnly'),
   gallerySearch: document.getElementById('gallerySearch'),
   btnClearGroupFilter: document.getElementById('btnClearGroupFilter'),
+  btnSelectAllGallery: document.getElementById('btnSelectAllGallery'),
+  btnClearSelection: document.getElementById('btnClearSelection'),
+  selectionCountText: document.getElementById('selectionCountText'),
+  bulkActionsGroup: document.getElementById('bulkActionsGroup'),
+  btnBulkDownloadZip: document.getElementById('btnBulkDownloadZip'),
+  bulkZipCount: document.getElementById('bulkZipCount'),
+  btnBulkDelete: document.getElementById('btnBulkDelete'),
+  bulkDeleteCount: document.getElementById('bulkDeleteCount'),
   galleryGrid: document.getElementById('galleryGrid'),
   galleryEmpty: document.getElementById('galleryEmpty'),
 
@@ -175,6 +193,7 @@ const el = {
   lbTitle: document.getElementById('lbTitle'),
   lbCounter: document.getElementById('lbCounter'),
   lbImage: document.getElementById('lbImage'),
+  lbRename: document.getElementById('lbRename'),
   lbOpenEditor: document.getElementById('lbOpenEditor'),
   lbDownload: document.getElementById('lbDownload'),
   lbFlagBtn: document.getElementById('lbFlagBtn'),
@@ -182,6 +201,13 @@ const el = {
   lbStars: document.getElementById('lbStars'),
   lbNoteInput: document.getElementById('lbNoteInput'),
   lbPromptPreview: document.getElementById('lbPromptPreview'),
+
+  // Rename modal
+  renameModal: document.getElementById('renameModal'),
+  renameBackdrop: document.getElementById('renameBackdrop'),
+  renameForm: document.getElementById('renameForm'),
+  renameInput: document.getElementById('renameInput'),
+  btnCancelRename: document.getElementById('btnCancelRename'),
 };
 
 let toastTimer = null;
@@ -240,9 +266,12 @@ async function refreshDatabaseLists() {
     const res = await fetch('/api/images');
     const data = await res.json();
     state.allImages = data.images || [];
+    state.productIds = data.product_ids || [];
     state.stats = data.stats || state.stats;
 
     updateGlobalStatsUI();
+    updateProductIdOptions();
+    updateProductFilenamePreview();
     renderVersionsPanel();
 
     if (state.currentImage) {
@@ -260,6 +289,48 @@ async function refreshDatabaseLists() {
   } catch (err) {
     console.error('Database sync error:', err);
   }
+}
+
+function sanitizeProductIdClient(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .replace(/[-_]{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 64);
+}
+
+function updateProductFilenamePreview() {
+  const pid = sanitizeProductIdClient(el.genProductId.value);
+  if (!pid) {
+    el.productFilenamePreview.textContent = 'Auto filename';
+    return;
+  }
+  const re = new RegExp(`^${pid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_(\\d+)\\.png$`, 'i');
+  let maxN = 0;
+  state.allImages.forEach((img) => {
+    const m = re.exec(img.image_id || '');
+    if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+  });
+  const nextNum = String(maxN + 1).padStart(2, '0');
+  el.productFilenamePreview.textContent = `Next: ${pid}_${nextNum}.png`;
+}
+
+function updateProductIdOptions() {
+  const currentFilter = state.galleryFilters.productId;
+  el.productIdDatalist.innerHTML = state.productIds
+    .map((pid) => `<option value="${escapeHtml(pid)}"></option>`)
+    .join('');
+
+  el.filterProductId.innerHTML =
+    `<option value="">All Products (${state.productIds.length})</option>` +
+    state.productIds
+      .map(
+        (pid) =>
+          `<option value="${escapeHtml(pid)}" ${pid === currentFilter ? 'selected' : ''}>SKU: ${escapeHtml(pid)}</option>`
+      )
+      .join('');
 }
 
 function updateGlobalStatsUI() {
@@ -362,6 +433,7 @@ function renderStageReviewBar() {
   }
   el.stageReviewBar.classList.remove('hidden');
   el.stageVersionChip.textContent = `v${img.version_number || 1}` + (img.version_count > 1 ? ` / ${img.version_count}` : '');
+  el.stageFilenameBtn.textContent = img.image_id;
   el.stageFlagBtn.classList.toggle('active-flag', !!img.flagged);
   el.stageOkBtn.classList.toggle('active-ok', img.review_status === 'approved');
   el.stageStars.querySelectorAll('.star-btn').forEach((btn) => {
@@ -370,6 +442,66 @@ function renderStageReviewBar() {
   });
   if (document.activeElement !== el.stageReviewNote) {
     el.stageReviewNote.value = img.review_note || '';
+  }
+}
+
+// --- File Rename Modal ---
+function openRenameModal(imageId) {
+  state.renameTargetId = imageId;
+  const stem = imageId.replace(/\.(png|jpg|jpeg|webp)$/i, '');
+  el.renameInput.value = stem;
+  el.renameModal.classList.remove('hidden');
+  setTimeout(() => {
+    el.renameInput.focus();
+    el.renameInput.select();
+  }, 20);
+}
+
+function closeRenameModal() {
+  state.renameTargetId = null;
+  el.renameModal.classList.add('hidden');
+}
+
+async function submitRename(evt) {
+  evt.preventDefault();
+  const oldId = state.renameTargetId;
+  const newName = el.renameInput.value.trim();
+  if (!oldId || !newName) return;
+
+  try {
+    const res = await fetch(`/api/images/${encodeURIComponent(oldId)}/rename`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ new_name: newName }),
+    });
+    const updated = await res.json();
+    if (!res.ok) throw new Error(updated.detail || 'Rename failed');
+
+    // Migrate cached components and active selection references
+    if (state.componentsByImage[oldId]) {
+      state.componentsByImage[updated.image_id] = state.componentsByImage[oldId];
+      delete state.componentsByImage[oldId];
+    }
+    if (state.selectedIds.has(oldId)) {
+      state.selectedIds.delete(oldId);
+      state.selectedIds.add(updated.image_id);
+    }
+    if (state.galleryFilters.rootId === oldId) {
+      state.galleryFilters.rootId = updated.root_id;
+    }
+    if (state.currentImage?.image_id === oldId) {
+      state.currentImage = updated;
+      el.stageImage.src = updated.url;
+      renderStageReviewBar();
+      updateStageHints();
+    }
+
+    closeRenameModal();
+    await refreshDatabaseLists();
+    if (state.lightboxIndex >= 0) renderLightboxCurrent();
+    showToast(`Renamed to ${updated.image_id}`);
+  } catch (err) {
+    showToast(err.message, true);
   }
 }
 
@@ -627,6 +759,8 @@ async function handleUploadFile(file) {
   if (!file) return;
   const fd = new FormData();
   fd.append('file', file);
+  const pid = sanitizeProductIdClient(el.genProductId.value);
+  if (pid) fd.append('product_id', pid);
   if (!state.currentImage) {
     el.emptyStage.classList.add('hidden');
     el.canvasWrapper.classList.remove('hidden');
@@ -639,7 +773,7 @@ async function handleUploadFile(file) {
     setLoading(false);
     await refreshDatabaseLists();
     await openImageInEditor(data, true);
-    showToast('Photo saved to DB (v1). Detecting components...');
+    showToast(`Photo saved as ${data.image_id}. Detecting components...`);
   } catch (err) {
     setLoading(false);
     if (!state.currentImage) {
@@ -663,6 +797,8 @@ async function handleGenerate() {
   fd.append('aspect_ratio', el.genAspect.value);
   fd.append('image_size', el.genSize.value);
   fd.append('thinking_level', el.genThinking.value);
+  const pid = sanitizeProductIdClient(el.genProductId.value);
+  if (pid) fd.append('product_id', pid);
 
   const meta = state.references.map((r) => ({
     source: r.source,
@@ -687,7 +823,7 @@ async function handleGenerate() {
     setLoading(false);
     await refreshDatabaseLists();
     await openImageInEditor(data, el.chkAutoSelect.checked);
-    showToast('Photo generated and saved to DB (v1).');
+    showToast(`Photo generated and saved as ${data.image_id}.`);
   } catch (err) {
     setLoading(false);
     if (!state.currentImage) {
@@ -1175,6 +1311,7 @@ async function loadFilteredGallery() {
   if (f.reviewStatus !== 'all') params.set('review_status', f.reviewStatus);
   if (f.minRating > 0) params.set('min_rating', String(f.minRating));
   if (f.latestOnly && !f.rootId) params.set('latest_per_group', 'true');
+  if (f.productId) params.set('product_id', f.productId);
   if (f.search.trim()) params.set('search', f.search.trim());
   if (f.rootId) params.set('root_id', f.rootId);
 
@@ -1184,13 +1321,122 @@ async function loadFilteredGallery() {
     const res = await fetch(`/api/images?${params.toString()}`);
     const data = await res.json();
     state.galleryItems = data.images || [];
+    if (data.product_ids) {
+      state.productIds = data.product_ids;
+      updateProductIdOptions();
+    }
     if (data.stats) {
       state.stats = data.stats;
       updateGlobalStatsUI();
     }
+    // Keep only selected IDs that are still visible in the current filtered set
+    const visibleIds = new Set(state.galleryItems.map((i) => i.image_id));
+    state.selectedIds = new Set([...state.selectedIds].filter((id) => visibleIds.has(id)));
+    updateBulkBarUI();
     renderGalleryGrid();
   } catch {
     showToast('Failed to load gallery.', true);
+  }
+}
+
+function updateBulkBarUI() {
+  const count = state.selectedIds.size;
+  el.bulkZipCount.textContent = count;
+  el.bulkDeleteCount.textContent = count;
+  el.bulkActionsGroup.classList.toggle('hidden', count === 0);
+  el.btnClearSelection.classList.toggle('hidden', count === 0);
+  el.selectionCountText.classList.toggle('active', count > 0);
+  el.selectionCountText.textContent =
+    count > 0
+      ? `${count} image${count === 1 ? '' : 's'} selected`
+      : 'Click checkboxes on cards to multi-select (Shift+Click for range)';
+}
+
+function toggleCardSelection(index, shiftKey) {
+  const item = state.galleryItems[index];
+  if (!item) return;
+
+  if (shiftKey && state.lastSelectedIndex >= 0 && state.lastSelectedIndex < state.galleryItems.length) {
+    const start = Math.min(state.lastSelectedIndex, index);
+    const end = Math.max(state.lastSelectedIndex, index);
+    const shouldSelect = !state.selectedIds.has(item.image_id);
+    for (let i = start; i <= end; i++) {
+      const id = state.galleryItems[i].image_id;
+      if (shouldSelect) state.selectedIds.add(id);
+      else state.selectedIds.delete(id);
+    }
+  } else {
+    if (state.selectedIds.has(item.image_id)) state.selectedIds.delete(item.image_id);
+    else state.selectedIds.add(item.image_id);
+  }
+  state.lastSelectedIndex = index;
+  updateBulkBarUI();
+  renderGalleryGrid();
+}
+
+async function handleBulkDownloadZip() {
+  const ids = [...state.selectedIds];
+  if (ids.length === 0) return;
+
+  // Smart ZIP filename: use product ID if all selected images share the same SKU
+  const selectedObjs = state.galleryItems.filter((i) => state.selectedIds.has(i.image_id));
+  const uniquePids = [...new Set(selectedObjs.map((i) => i.product_id).filter(Boolean))];
+  const zipName = uniquePids.length === 1 ? `${uniquePids[0]}_images` : 'etsy_studio_selection';
+
+  try {
+    const res = await fetch('/api/images/batch-download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image_ids: ids, zip_name: zipName }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'ZIP download failed');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${zipName}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`Downloaded ${ids.length} image(s) in ${zipName}.zip`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function handleBulkDelete() {
+  const ids = [...state.selectedIds];
+  if (ids.length === 0) return;
+  if (!confirm(`Permanently delete ${ids.length} selected image${ids.length === 1 ? '' : 's'} from database and disk?`)) return;
+
+  try {
+    const res = await fetch('/api/images/batch-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image_ids: ids }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Batch delete failed');
+
+    if (state.currentImage && state.selectedIds.has(state.currentImage.image_id)) {
+      state.currentImage = null;
+      el.canvasWrapper.classList.add('hidden');
+      el.stageReviewBar.classList.add('hidden');
+      el.stageMeta.classList.add('hidden');
+      el.emptyStage.classList.remove('hidden');
+      el.btnDownload.disabled = true;
+    }
+    state.selectedIds.clear();
+    state.lastSelectedIndex = -1;
+    updateBulkBarUI();
+    await refreshDatabaseLists();
+    showToast(`Deleted ${data.deleted_count} image(s).`);
+  } catch (err) {
+    showToast(err.message, true);
   }
 }
 
@@ -1203,8 +1449,9 @@ function renderGalleryGrid() {
   el.galleryEmpty.classList.add('hidden');
 
   state.galleryItems.forEach((item, index) => {
+    const isSelected = state.selectedIds.has(item.image_id);
     const card = document.createElement('article');
-    card.className = `g-card ${item.review_status === 'approved' ? 'is-approved' : ''} ${item.flagged ? 'is-flagged' : ''}`;
+    card.className = `g-card ${item.review_status === 'approved' ? 'is-approved' : ''} ${item.flagged ? 'is-flagged' : ''} ${isSelected ? 'is-selected' : ''}`;
 
     const starsHtml = [1, 2, 3]
       .map((s) => `<button class="star-btn ${s <= (item.rating || 0) ? 'filled' : ''}" data-star="${s}" title="${s} star${s === 1 ? '' : 's'}">★</button>`)
@@ -1214,6 +1461,8 @@ function renderGalleryGrid() {
       item.version_count > 1 && !state.galleryFilters.rootId
         ? `<button class="g-badge ver-group" title="Show all ${item.version_count} versions of this photo">v${item.version_number} · ${item.version_count} ver.</button>`
         : `<span class="g-badge">v${item.version_number || 1}</span>`;
+
+    const skuPill = item.product_id ? `<span class="g-sku-pill">${escapeHtml(item.product_id)}</span>` : '';
 
     card.innerHTML = `
       <div class="g-thumb-wrap">
@@ -1225,17 +1474,23 @@ function renderGalleryGrid() {
           <button class="g-icon-pill flag-toggle ${item.flagged ? 'active-flag' : ''}" title="Flag for team review">⚑</button>
           <button class="g-icon-pill ok-toggle ${item.review_status === 'approved' ? 'active-ok' : ''}" title="Approve (OK)">✓ OK</button>
         </div>
+        <button class="g-select-box" title="Select for batch ZIP download or delete (Shift+Click for range)">✓</button>
       </div>
       <div class="g-body">
         <div class="g-title-row">
           <div class="g-title" title="${escapeHtml(item.label)}">${escapeHtml(item.label)}</div>
           <div class="star-group card-stars">${starsHtml}</div>
         </div>
+        <div class="g-title-row">
+          <div class="g-filename" title="${escapeHtml(item.image_id)}">${escapeHtml(item.image_id)}</div>
+          ${skuPill}
+        </div>
         ${item.review_note ? `<div class="g-note" title="${escapeHtml(item.review_note)}">💬 ${escapeHtml(item.review_note)}</div>` : ''}
         ${item.prompt ? `<div class="g-prompt" title="${escapeHtml(item.prompt)}">${escapeHtml(item.prompt)}</div>` : `<div class="g-prompt">${item.width}×${item.height} px · ${formatTime(item.created_at)}</div>`}
         <div class="g-actions">
           <div class="g-act-group">
             <button class="g-small-btn open-ed-btn">Edit</button>
+            <button class="g-small-btn rename-btn" title="Rename file">Rename</button>
             <button class="g-small-btn add-ref-btn">+ Ref</button>
           </div>
           <div class="g-act-group">
@@ -1246,7 +1501,18 @@ function renderGalleryGrid() {
       </div>
     `;
 
-    card.querySelector('.g-thumb-wrap img').addEventListener('click', () => openLightbox(index));
+    card.querySelector('.g-thumb-wrap img').addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+        toggleCardSelection(index, e.shiftKey);
+      } else {
+        openLightbox(index);
+      }
+    });
+
+    card.querySelector('.g-select-box').addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleCardSelection(index, e.shiftKey);
+    });
 
     const vg = card.querySelector('.ver-group');
     if (vg) {
@@ -1287,6 +1553,10 @@ function renderGalleryGrid() {
       setViewMode('editor', 'select');
       await openImageInEditor(item, false);
     });
+    card.querySelector('.rename-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRenameModal(item.image_id);
+    });
     card.querySelector('.add-ref-btn').addEventListener('click', () => {
       addExistingImageAsReference(item);
       setViewMode('editor', 'generate');
@@ -1317,7 +1587,7 @@ function renderLightboxCurrent() {
     return;
   }
   el.lbVersionBadge.textContent = `v${item.version_number || 1}` + (item.version_count > 1 ? ` / ${item.version_count}` : '');
-  el.lbTitle.textContent = item.label;
+  el.lbTitle.textContent = `${item.image_id} — ${item.label}`;
   el.lbCounter.textContent = `${state.lightboxIndex + 1} of ${state.galleryItems.length}`;
   el.lbImage.src = item.url;
   el.lbFlagBtn.classList.toggle('active-flag', !!item.flagged);
@@ -1363,6 +1633,19 @@ el.stageVersionChip.addEventListener('click', () => {
   state.galleryFilters.rootId = state.currentImage.root_id;
   setViewMode('gallery');
 });
+el.stageFilenameBtn.addEventListener('click', () => {
+  if (!state.currentImage) return;
+  openRenameModal(state.currentImage.image_id);
+});
+el.genProductId.addEventListener('input', () => {
+  localStorage.setItem('etsy_studio_product_id', el.genProductId.value);
+  updateProductFilenamePreview();
+});
+
+// Rename modal events
+el.renameForm.addEventListener('submit', submitRename);
+el.btnCancelRename.addEventListener('click', closeRenameModal);
+el.renameBackdrop.addEventListener('click', closeRenameModal);
 el.stageFlagBtn.addEventListener('click', async () => {
   if (!state.currentImage) return;
   try {
@@ -1400,12 +1683,29 @@ el.stageReviewNote.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); el.stageReviewNote.blur(); }
 });
 
-// Gallery filters
+// Gallery filters & bulk actions
+el.filterProductId.addEventListener('change', () => {
+  state.galleryFilters.productId = el.filterProductId.value;
+  loadFilteredGallery();
+});
 el.filterFlaggedBtn.addEventListener('click', () => {
   state.galleryFilters.flaggedOnly = !state.galleryFilters.flaggedOnly;
   el.filterFlaggedBtn.classList.toggle('active', state.galleryFilters.flaggedOnly);
   loadFilteredGallery();
 });
+el.btnSelectAllGallery.addEventListener('click', () => {
+  state.galleryItems.forEach((i) => state.selectedIds.add(i.image_id));
+  updateBulkBarUI();
+  renderGalleryGrid();
+});
+el.btnClearSelection.addEventListener('click', () => {
+  state.selectedIds.clear();
+  state.lastSelectedIndex = -1;
+  updateBulkBarUI();
+  renderGalleryGrid();
+});
+el.btnBulkDownloadZip.addEventListener('click', handleBulkDownloadZip);
+el.btnBulkDelete.addEventListener('click', handleBulkDelete);
 el.filterStatusGroup.querySelectorAll('.fseg-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     el.filterStatusGroup.querySelectorAll('.fseg-btn').forEach((b) => b.classList.remove('active'));
@@ -1451,6 +1751,11 @@ el.lbNext.addEventListener('click', () => {
   if (state.galleryItems.length === 0) return;
   state.lightboxIndex = (state.lightboxIndex + 1) % state.galleryItems.length;
   renderLightboxCurrent();
+});
+el.lbRename.addEventListener('click', () => {
+  const item = state.galleryItems[state.lightboxIndex];
+  if (!item) return;
+  openRenameModal(item.image_id);
 });
 el.lbOpenEditor.addEventListener('click', async () => {
   const item = state.galleryItems[state.lightboxIndex];
@@ -1680,6 +1985,8 @@ el.btnDownload.addEventListener('click', () => {
 
 // Initialize app
 (async function init() {
+  const savedPid = localStorage.getItem('etsy_studio_product_id');
+  if (savedPid) el.genProductId.value = savedPid;
   await checkHealth();
   switchTool('generate');
   await refreshDatabaseLists();

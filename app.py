@@ -7,12 +7,13 @@ import os
 import re
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
@@ -217,8 +218,18 @@ def _safe_filename(image_id: str) -> Path:
     return path
 
 
-def _save_pil_image(img: Image.Image, prefix: str = "img", preserve_alpha: bool = False) -> dict:
-    image_id = f"{prefix}_{int(time.time())}_{uuid.uuid4().hex[:6]}.png"
+def _save_pil_image(
+    img: Image.Image,
+    prefix: str = "img",
+    preserve_alpha: bool = False,
+    product_id: str = "",
+) -> dict:
+    clean_pid = db.sanitize_product_id(product_id)
+    if clean_pid:
+        image_id = db.next_product_filename(clean_pid, ext=".png")
+    else:
+        image_id = f"{prefix}_{int(time.time())}_{uuid.uuid4().hex[:6]}.png"
+
     out_path = OUTPUTS_DIR / image_id
     if preserve_alpha and img.mode in ("RGBA", "LA"):
         img.save(out_path, format="PNG")
@@ -227,6 +238,7 @@ def _save_pil_image(img: Image.Image, prefix: str = "img", preserve_alpha: bool 
     w, h = img.size
     return {
         "image_id": image_id,
+        "product_id": clean_pid,
         "url": f"/api/outputs/{image_id}",
         "width": w,
         "height": h,
@@ -415,6 +427,16 @@ class ReviewUpdateRequest(BaseModel):
     rating: Optional[int] = Field(default=None, ge=0, le=3)
     review_note: Optional[str] = None
     label: Optional[str] = None
+    product_id: Optional[str] = None
+
+
+class RenameRequest(BaseModel):
+    new_name: str
+
+
+class BatchIdsRequest(BaseModel):
+    image_ids: List[str]
+    zip_name: Optional[str] = None
 
 
 class MaskEditRequest(BaseModel):
@@ -428,6 +450,7 @@ class MaskEditRequest(BaseModel):
     component_title: Optional[str] = None
     component_description: Optional[str] = None
     reference_data_url: Optional[str] = None
+    product_id: Optional[str] = None
     image_size: str = "1K"  # "1K" | "2K" | "4K"
     thinking_level: str = "medium"  # "minimal" | "medium" | "high"
     aspect_ratio: Optional[str] = None
@@ -463,7 +486,10 @@ def health():
 
 
 @app.post("/api/upload")
-async def upload_image(file: UploadFile = File(...)):
+async def upload_image(
+    file: UploadFile = File(...),
+    product_id: str = Form(""),
+):
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
@@ -472,13 +498,14 @@ async def upload_image(file: UploadFile = File(...)):
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to read image: {exc}")
 
-    saved = _save_pil_image(img, prefix="upload")
+    saved = _save_pil_image(img, prefix="upload", product_id=product_id)
     record = db.create_image_record(
         image_id=saved["image_id"],
         width=saved["width"],
         height=saved["height"],
         label=f"Uploaded: {file.filename or saved['image_id']}",
         operation="upload",
+        product_id=saved["product_id"],
     )
     return record
 
@@ -489,6 +516,7 @@ async def generate_image(
     aspect_ratio: str = Form("1:1"),
     image_size: str = Form("1K"),
     thinking_level: str = Form("medium"),
+    product_id: str = Form(""),
     reference_meta: str = Form("[]"),
     references: List[UploadFile] = File(default=[]),
 ):
@@ -571,7 +599,7 @@ async def generate_image(
         )
 
     img = Image.open(io.BytesIO(img_bytes))
-    saved = _save_pil_image(img, prefix="gen")
+    saved = _save_pil_image(img, prefix="gen", product_id=product_id)
     cost = ESTIMATED_IMAGE_COST_USD.get(image_size, 0.038)
     ref_suffix = f" ({len(ordered_refs)} ref{'s' if len(ordered_refs) != 1 else ''})" if ordered_refs else ""
     record = db.create_image_record(
@@ -580,6 +608,7 @@ async def generate_image(
         height=saved["height"],
         label=f"Generated {image_size}{ref_suffix}",
         operation="generate",
+        product_id=saved["product_id"],
         prompt=prompt,
         model=IMAGE_MODEL,
         image_size=image_size,
@@ -838,7 +867,9 @@ def edit_image(req: MaskEditRequest):
         )
 
     out_img = Image.open(io.BytesIO(out_bytes))
-    saved = _save_pil_image(out_img, prefix="edit")
+    parent_rec = db.get_image_record(req.image_id)
+    inherited_pid = req.product_id or (parent_rec.get("product_id", "") if parent_rec else "")
+    saved = _save_pil_image(out_img, prefix="edit", product_id=inherited_pid)
     cost = ESTIMATED_IMAGE_COST_USD.get(req.image_size, 0.038)
     if req.mode in ("smart_select", "hard_mask"):
         prefix = "Select" if req.mode == "smart_select" else "Mask"
@@ -853,6 +884,7 @@ def edit_image(req: MaskEditRequest):
         label=lbl,
         operation=req.mode,
         parent_id=req.image_id,
+        product_id=saved["product_id"],
         prompt=prompt,
         component_title=req.component_title or "",
         model=IMAGE_MODEL,
@@ -901,7 +933,9 @@ def extract_cutout(req: CutoutRequest):
         raise HTTPException(status_code=502, detail=f"Cutout failed. {note}")
 
     out_img = Image.open(io.BytesIO(out_bytes))
-    saved = _save_pil_image(out_img, prefix="cutout", preserve_alpha=True)
+    parent_rec = db.get_image_record(req.image_id)
+    inherited_pid = parent_rec.get("product_id", "") if parent_rec else ""
+    saved = _save_pil_image(out_img, prefix="cutout", preserve_alpha=True, product_id=inherited_pid)
     cost = ESTIMATED_IMAGE_COST_USD.get(req.image_size, 0.038)
     record = db.create_image_record(
         image_id=saved["image_id"],
@@ -910,6 +944,7 @@ def extract_cutout(req: CutoutRequest):
         label=f"Cutout RGBA: {req.component_title}",
         operation="cutout",
         parent_id=req.image_id,
+        product_id=saved["product_id"],
         prompt=prompt,
         component_title=req.component_title,
         model=IMAGE_MODEL,
@@ -928,6 +963,7 @@ def get_images(
     review_status: str = Query(default="all"),
     min_rating: int = Query(default=0, ge=0, le=3),
     root_id: Optional[str] = Query(default=None),
+    product_id: Optional[str] = Query(default=None),
     search: str = Query(default=""),
     latest_per_group: bool = Query(default=False),
 ):
@@ -936,6 +972,7 @@ def get_images(
         review_status=review_status,
         min_rating=min_rating,
         root_id=root_id,
+        product_id=product_id,
         search=search,
         latest_per_group=latest_per_group,
     )
@@ -959,6 +996,7 @@ def patch_review(image_id: str, req: ReviewUpdateRequest):
             rating=req.rating,
             review_note=req.review_note,
             label=req.label,
+            product_id=req.product_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -966,6 +1004,61 @@ def patch_review(image_id: str, req: ReviewUpdateRequest):
     if not updated:
         raise HTTPException(status_code=404, detail="Image not found in database.")
     return updated
+
+
+@app.patch("/api/images/{image_id}/rename")
+def rename_image(image_id: str, req: RenameRequest):
+    _safe_filename(image_id)
+    try:
+        updated = db.rename_image_record(image_id, req.new_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return updated
+
+
+@app.post("/api/images/batch-download")
+def batch_download(req: BatchIdsRequest):
+    if not req.image_ids:
+        raise HTTPException(status_code=400, detail="Select at least one image to download.")
+
+    paths: List[Path] = []
+    seen = set()
+    for img_id in req.image_ids:
+        if img_id in seen:
+            continue
+        seen.add(img_id)
+        paths.append(_safe_filename(img_id))
+
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in paths:
+            zf.write(p, arcname=p.name)
+    zip_buffer.seek(0)
+
+    clean_zip_stem = db.sanitize_filename_stem(req.zip_name) or "etsy_studio_selection"
+    zip_filename = f"{clean_zip_stem}.zip"
+    return StreamingResponse(
+        zip_buffer,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{zip_filename}"'},
+    )
+
+
+@app.post("/api/images/batch-delete")
+def batch_delete(req: BatchIdsRequest):
+    if not req.image_ids:
+        raise HTTPException(status_code=400, detail="Select at least one image to delete.")
+    deleted_ids: List[str] = []
+    for img_id in req.image_ids:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", img_id):
+            continue
+        if db.delete_image_record(img_id):
+            deleted_ids.append(img_id)
+    return {"deleted_count": len(deleted_ids), "deleted_ids": deleted_ids}
 
 
 @app.delete("/api/images/{image_id}")

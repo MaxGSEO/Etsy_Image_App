@@ -118,6 +118,16 @@
           </div>
           <p class="panel-hint">Generate a new photograph from scratch or combine up to 6 numbered references (<strong>Image 1</strong>, <strong>Image 2</strong>...).</p>
 
+          <!-- Product ID / SKU Naming -->
+          <div class="form-group">
+            <div class="label-row">
+              <label for="genProductId">Product ID / SKU</label>
+              <span id="productFilenamePreview" class="sku-preview">Auto filename</span>
+            </div>
+            <input id="genProductId" class="text-input" list="productIdDatalist" type="text" placeholder="e.g. GAN-042 (saves GAN-042_01.png, _02.png...)" autocomplete="off" />
+            <datalist id="productIdDatalist"></datalist>
+          </div>
+
           <div class="form-group">
             <div class="label-row">
               <label>Reference Images (optional)</label>
@@ -440,6 +450,7 @@
         <!-- Instant Review & Versioning Bar below Stage -->
         <div id="stageReviewBar" class="stage-review-bar hidden">
           <button id="stageVersionChip" class="version-chip" title="View all versions of this photo in Gallery">v1</button>
+          <button id="stageFilenameBtn" class="filename-chip" title="Click to rename file">file.png</button>
 
           <button id="stageFlagBtn" class="review-pill-btn" title="Flag this image for team review">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
@@ -476,6 +487,10 @@
         </div>
 
         <div class="gallery-filters">
+          <select id="filterProductId" class="gallery-select" title="Filter by Product ID / SKU">
+            <option value="">All Products</option>
+          </select>
+
           <button id="filterFlaggedBtn" class="filter-pill">
             ⚑ Flagged Only <span id="flaggedCountBadge" class="pill-badge">0</span>
           </button>
@@ -498,9 +513,27 @@
             <span>Latest version only</span>
           </label>
 
-          <input id="gallerySearch" class="gallery-search" type="search" placeholder="Search label, prompt, or note..." />
+          <input id="gallerySearch" class="gallery-search" type="search" placeholder="Search filename, SKU, prompt, or note..." />
 
           <button id="btnClearGroupFilter" class="mini-link-btn hidden">← Show all groups</button>
+        </div>
+
+        <!-- Gallery Multiselect Bulk Bar -->
+        <div class="bulk-bar" id="galleryBulkBar">
+          <div class="bulk-left">
+            <button id="btnSelectAllGallery" class="ghost-btn compact-sm">Select All</button>
+            <button id="btnClearSelection" class="ghost-btn compact-sm hidden">Clear Selection</button>
+            <span id="selectionCountText" class="selection-count">Click checkboxes on cards to multi-select (Shift+Click for range)</span>
+          </div>
+          <div class="bulk-actions hidden" id="bulkActionsGroup">
+            <button id="btnBulkDownloadZip" class="primary-btn compact">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Download ZIP (<span id="bulkZipCount">0</span>)
+            </button>
+            <button id="btnBulkDelete" class="danger-btn compact">
+              Delete Selected (<span id="bulkDeleteCount">0</span>)
+            </button>
+          </div>
         </div>
       </div>
 
@@ -524,6 +557,7 @@
             <span id="lbCounter" class="lb-counter"></span>
           </div>
           <div class="lb-top-actions">
+            <button id="lbRename" class="ghost-btn">Rename</button>
             <button id="lbOpenEditor" class="ghost-btn">Open in Editor</button>
             <button id="lbDownload" class="ghost-btn">Download PNG</button>
             <button id="lbClose" class="ghost-btn icon-only" title="Close (Esc)">✕</button>
@@ -554,6 +588,23 @@
       </div>
       <button id="lbNext" class="lb-nav lb-next" title="Next (→)">›</button>
     </div>
+  </div>
+
+  <!-- RENAME FILE MODAL -->
+  <div id="renameModal" class="small-modal hidden">
+    <div class="lightbox-backdrop" id="renameBackdrop"></div>
+    <form id="renameForm" class="small-modal-card">
+      <h3>Rename Image File</h3>
+      <p class="panel-hint">Rename both the saved file on disk and its database record. Extension <code>.png</code> is kept automatically.</p>
+      <div class="rename-input-row">
+        <input id="renameInput" class="text-input" type="text" placeholder="e.g. GAN-042_hero" required autocomplete="off" />
+        <span class="rename-ext">.png</span>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="btnCancelRename" class="ghost-btn">Cancel</button>
+        <button type="submit" class="primary-btn compact">Save Filename</button>
+      </div>
+    </form>
   </div>
 
   <div id="toast" class="toast hidden"></div>
