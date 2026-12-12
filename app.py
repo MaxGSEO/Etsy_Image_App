@@ -42,6 +42,7 @@ ESTIMATED_IMAGE_COST_USD = {
     "4K": 0.118,
 }
 ESTIMATED_SELECT_COST_USD = 0.005
+ESTIMATED_ENHANCE_COST_USD = 0.003
 
 app = FastAPI(title="Etsy Image Studio — Nano Banana 3", version="1.0.0")
 
@@ -439,6 +440,14 @@ class BatchIdsRequest(BaseModel):
     zip_name: Optional[str] = None
 
 
+class RefineEditPromptRequest(BaseModel):
+    image_id: str
+    prompt: str
+    component_title: str = ""
+    component_description: str = ""
+    mode: str = "smart_select"
+
+
 class MaskEditRequest(BaseModel):
     image_id: str
     prompt: str
@@ -618,6 +627,168 @@ async def generate_image(
     record["references_used"] = len(ordered_refs)
     record["note"] = note
     return record
+
+
+@app.post("/api/enhance-prompt")
+async def enhance_prompt(
+    prompt: str = Form(...),
+    style: str = Form("auto"),
+    aspect_ratio: str = Form("1:1"),
+    reference_meta: str = Form("[]"),
+    references: List[UploadFile] = File(default=[]),
+):
+    """Expand a brief user idea (any language) into a studio-grade English Nano Banana 3 prompt,
+    inspecting any attached numbered reference images (Image 1, Image 2, ...)."""
+    raw_prompt = prompt.strip()
+    if not raw_prompt:
+        raise HTTPException(status_code=400, detail="Enter a brief idea first before enhancing.")
+
+    try:
+        meta_list = json.loads(reference_meta) if reference_meta else []
+        if not isinstance(meta_list, list):
+            meta_list = []
+    except Exception:
+        meta_list = []
+
+    ordered_refs: List[Tuple[bytes, str]] = []
+    upload_idx = 0
+    if meta_list:
+        for entry in meta_list:
+            role = (entry.get("role") or "").strip()
+            source = entry.get("source")
+            if source == "existing" and entry.get("image_id"):
+                ref_path = _safe_filename(entry["image_id"])
+                _, norm_bytes = _normalize_image_bytes(ref_path.read_bytes(), max_side=1024, preserve_alpha=False)
+                ordered_refs.append((norm_bytes, role))
+            elif source == "upload" and upload_idx < len(references):
+                raw = await references[upload_idx].read()
+                upload_idx += 1
+                if raw:
+                    _, norm_bytes = _normalize_image_bytes(raw, max_side=1024, preserve_alpha=False)
+                    ordered_refs.append((norm_bytes, role))
+    else:
+        for ref in references:
+            raw = await ref.read()
+            if not raw:
+                continue
+            _, norm_bytes = _normalize_image_bytes(raw, max_side=1024, preserve_alpha=False)
+            ordered_refs.append((norm_bytes, ""))
+
+    style_hints = {
+        "auto": "Choose the most natural, authentic Etsy product photography style matching the user's idea and references.",
+        "etsy_studio": "Bright, clean high-end Etsy studio product photography with soft diffused daylight, clean stone/linen surface, subtle contact shadows, and uncluttered neutral backdrop.",
+        "scale_reference": "Honest, photorealistic scale-reference Etsy product shot showing true real-world size next to a familiar everyday object or hand, with both objects on the exact same focal plane and baseline.",
+        "warm_lifestyle": "Warm artisan lifestyle product photography with natural directional window light, organic wood or ceramic textures, authentic shallow depth of field, and inviting natural color grading.",
+        "flatlay": "Clean overhead flat-lay product photography with balanced negative space, soft diffused window light, crisp shadows, and cohesive tactile props.",
+    }
+    style_desc = style_hints.get(style, style_hints["auto"])
+
+    aspect_label = {
+        "1:1": "square (1:1)",
+        "4:5": "vertical portrait (4:5)",
+        "4:3": "classic (4:3)",
+        "3:4": "tall portrait (3:4)",
+        "16:9": "wide banner (16:9)",
+        "9:16": "vertical story (9:16)",
+    }.get(aspect_ratio, aspect_ratio)
+
+    instruction = (
+        "You are an expert commercial Etsy product photography director writing prompts for Google Gemini Nano Banana 3.\n"
+        f"Target format: {aspect_label} photorealistic product photograph.\n"
+        f"Style guidance: {style_desc}\n\n"
+        f"User's rough idea (may be in Italian, English, or shorthand): \"{raw_prompt}\"\n\n"
+        "Rewrite this into ONE polished, production-ready English prompt for Nano Banana 3:\n"
+        "1. If reference images are provided above, explicitly refer to them as 'Image 1', 'Image 2', etc. matching their roles. "
+        "Inspect the product reference closely and explicitly name its key physical details to preserve (silhouette, pose, material, finish/patina, intricate details, base).\n"
+        "2. Preserve every measurement, scale comparison, prop, placement, or color requirement mentioned by the user (and make spatial alignment explicit, e.g., resting on the same surface at the same distance from the camera).\n"
+        "3. Specify crisp photographic craft: natural lighting direction, realistic contact shadows, camera angle, sharp focus on the hero product, authentic textures, and softly separated background.\n"
+        "4. End by stating: 'Render as a single natural photograph with no text or graphics.'\n"
+        "5. Output ONLY the final prompt text in 2-3 concise paragraphs (90-170 words). No markdown, no titles, no quotes, no preamble."
+    )
+
+    input_items: List[dict] = []
+    for idx, (norm_bytes, role) in enumerate(ordered_refs, start=1):
+        label = f"Image {idx} ({role}):" if role else f"Image {idx}:"
+        input_items.append({"type": "text", "text": label})
+        input_items.append(
+            {
+                "type": "image",
+                "mime_type": "image/png",
+                "data": base64.b64encode(norm_bytes).decode("utf-8"),
+            }
+        )
+    input_items.append({"type": "text", "text": instruction})
+
+    client = get_genai_client(api_version="v1", timeout_ms=90_000)
+    try:
+        interaction = client.interactions.create(
+            model=VISION_MODEL,
+            input=input_items,
+            generation_config={"thinking_level": "low"},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Magic Prompt error: {exc}")
+
+    enhanced = (getattr(interaction, "output_text", None) or "").strip()
+    if not enhanced:
+        raise HTTPException(status_code=502, detail="Magic Prompt returned an empty response.")
+
+    return {
+        "enhanced_prompt": enhanced,
+        "references_inspected": len(ordered_refs),
+        "estimated_cost_usd": ESTIMATED_ENHANCE_COST_USD,
+    }
+
+
+@app.post("/api/refine-edit-prompt")
+def refine_edit_prompt(req: RefineEditPromptRequest):
+    """Refine a brief component edit note into a precise English Nano Banana 3 edit instruction."""
+    raw_prompt = req.prompt.strip()
+    if not raw_prompt:
+        raise HTTPException(status_code=400, detail="Enter a brief edit note first before refining.")
+
+    img_path = _safe_filename(req.image_id)
+    _, norm_bytes = _normalize_image_bytes(img_path.read_bytes(), max_side=768, preserve_alpha=False)
+    b64_img = base64.b64encode(norm_bytes).decode("utf-8")
+
+    mode_guidance = (
+        "Edit mode is SMART CONTEXT (full-scene aware): the selected object CAN be rotated, laid flat, tilted, moved, resized, or reposed in relation to surrounding objects/hands/surfaces. "
+        "Describe exact spatial alignment, orientation, resting contact points, realistic shadows, and seamless reconstruction of any newly exposed surface behind it."
+        if req.mode == "smart_select"
+        else "Edit mode is STRICT MASK LOCK (pixel-locked in place): the object stays inside its exact silhouette. "
+        "Describe exact material, glaze/color, finish, texture, specular highlights, and lighting match within the existing shape."
+    )
+
+    instruction = (
+        "You are an expert retouching director writing a concise, crystal-clear English edit instruction for Google Gemini Nano Banana 3.\n"
+        f"Selected component: '{req.component_title}' ({req.component_description}).\n"
+        f"{mode_guidance}\n"
+        f"User's brief edit idea (may be in Italian or English): \"{raw_prompt}\"\n\n"
+        "Rewrite this into ONE clear, specific English edit instruction (35-85 words) that maximizes fidelity to the rest of the scene and product identity. "
+        "Output ONLY the final instruction text with no quotes, no markdown, and no preamble."
+    )
+
+    client = get_genai_client(api_version="v1", timeout_ms=90_000)
+    try:
+        interaction = client.interactions.create(
+            model=VISION_MODEL,
+            input=[
+                {"type": "image", "mime_type": "image/png", "data": b64_img},
+                {"type": "text", "text": instruction},
+            ],
+            generation_config={"thinking_level": "low"},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Prompt refine error: {exc}")
+
+    enhanced = (getattr(interaction, "output_text", None) or "").strip()
+    if not enhanced:
+        raise HTTPException(status_code=502, detail="Prompt refine returned an empty response.")
+
+    return {
+        "enhanced_prompt": enhanced,
+        "estimated_cost_usd": 0.002,
+    }
 
 
 @app.post("/api/analyze-components")

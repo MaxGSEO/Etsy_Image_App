@@ -17,6 +17,8 @@ const state = {
   isDrawing: false,
   maskHasStrokes: false,
   references: [],
+  lastRawGenPrompt: null,
+  lastRawCompPrompt: null,
   busy: false,
 
   // Gallery filters, multiselect, rename modal, and Lightbox state
@@ -105,6 +107,9 @@ const el = {
   refFilesInput: document.getElementById('refFilesInput'),
   refList: document.getElementById('refList'),
   genPrompt: document.getElementById('genPrompt'),
+  magicStyle: document.getElementById('magicStyle'),
+  btnMagicPrompt: document.getElementById('btnMagicPrompt'),
+  btnUndoMagicGen: document.getElementById('btnUndoMagicGen'),
   genAspect: document.getElementById('genAspect'),
   genSize: document.getElementById('genSize'),
   genThinking: document.getElementById('genThinking'),
@@ -129,6 +134,8 @@ const el = {
   selectThinking: document.getElementById('selectThinking'),
   selectDilateGroup: document.getElementById('selectDilateGroup'),
   componentPrompt: document.getElementById('componentPrompt'),
+  btnRefineCompPrompt: document.getElementById('btnRefineCompPrompt'),
+  btnUndoMagicComp: document.getElementById('btnUndoMagicComp'),
   compRefInput: document.getElementById('compRefInput'),
   compRefLabel: document.getElementById('compRefLabel'),
   btnClearCompRef: document.getElementById('btnClearCompRef'),
@@ -781,6 +788,91 @@ async function handleUploadFile(file) {
       el.canvasWrapper.classList.add('hidden');
     }
     showToast(err.message, true);
+  }
+}
+
+async function handleMagicPrompt() {
+  const raw = el.genPrompt.value.trim();
+  if (!raw) {
+    showToast('Write a quick idea first, then click Magic Prompt.', true);
+    el.genPrompt.focus();
+    return;
+  }
+
+  const btnSpan = el.btnMagicPrompt.querySelector('span');
+  el.btnMagicPrompt.disabled = true;
+  if (btnSpan) btnSpan.textContent = 'Enhancing...';
+
+  const fd = new FormData();
+  fd.append('prompt', raw);
+  fd.append('style', el.magicStyle.value);
+  fd.append('aspect_ratio', el.genAspect.value);
+
+  const meta = state.references.map((r) => ({
+    source: r.source,
+    image_id: r.image_id || null,
+    role: r.role || '',
+  }));
+  fd.append('reference_meta', JSON.stringify(meta));
+  state.references.forEach((r) => {
+    if (r.source === 'upload' && r.file) fd.append('references', r.file);
+  });
+
+  try {
+    const res = await fetch('/api/enhance-prompt', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Magic Prompt failed');
+
+    state.lastRawGenPrompt = raw;
+    el.genPrompt.value = data.enhanced_prompt;
+    el.btnUndoMagicGen.classList.remove('hidden');
+    const refMsg = data.references_inspected > 0 ? ` using ${data.references_inspected} ref(s)` : '';
+    showToast(`Prompt enhanced${refMsg} (~$0.003). Review or tweak before generating.`);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    el.btnMagicPrompt.disabled = false;
+    if (btnSpan) btnSpan.textContent = 'Magic Prompt';
+  }
+}
+
+async function handleRefineComponentPrompt() {
+  if (!state.currentImage || !state.selectedComponent) return;
+  const raw = el.componentPrompt.value.trim();
+  if (!raw) {
+    showToast('Write a quick edit idea first, then click Refine.', true);
+    el.componentPrompt.focus();
+    return;
+  }
+
+  const btnSpan = el.btnRefineCompPrompt.querySelector('span');
+  el.btnRefineCompPrompt.disabled = true;
+  if (btnSpan) btnSpan.textContent = 'Refining...';
+
+  try {
+    const res = await fetch('/api/refine-edit-prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        image_id: state.currentImage.image_id,
+        prompt: raw,
+        component_title: state.selectedComponent.title || '',
+        component_description: state.selectedComponent.description || '',
+        mode: state.selectEditMode,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Prompt refine failed');
+
+    state.lastRawCompPrompt = raw;
+    el.componentPrompt.value = data.enhanced_prompt;
+    el.btnUndoMagicComp.classList.remove('hidden');
+    showToast('Edit instruction refined (~$0.002). Review before applying.');
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    el.btnRefineCompPrompt.disabled = false;
+    if (btnSpan) btnSpan.textContent = 'Refine';
   }
 }
 
@@ -1873,6 +1965,24 @@ document.querySelectorAll('.gen-chip').forEach((chip) => {
 });
 el.genPrompt.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') handleGenerate();
+});
+el.btnMagicPrompt.addEventListener('click', handleMagicPrompt);
+el.btnUndoMagicGen.addEventListener('click', () => {
+  if (state.lastRawGenPrompt !== null) {
+    el.genPrompt.value = state.lastRawGenPrompt;
+    state.lastRawGenPrompt = null;
+    el.btnUndoMagicGen.classList.add('hidden');
+    showToast('Restored original prompt.');
+  }
+});
+el.btnRefineCompPrompt.addEventListener('click', handleRefineComponentPrompt);
+el.btnUndoMagicComp.addEventListener('click', () => {
+  if (state.lastRawCompPrompt !== null) {
+    el.componentPrompt.value = state.lastRawCompPrompt;
+    state.lastRawCompPrompt = null;
+    el.btnUndoMagicComp.classList.add('hidden');
+    showToast('Restored original edit note.');
+  }
 });
 el.btnGenerate.addEventListener('click', handleGenerate);
 

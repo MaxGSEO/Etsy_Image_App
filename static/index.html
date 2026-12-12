@@ -146,8 +146,27 @@
           </div>
 
           <div class="form-group">
-            <label for="genPrompt">Generation Prompt</label>
-            <textarea id="genPrompt" rows="6" placeholder="Example: Generate one photorealistic square product photograph. Use Image 1 as the sole reference for the exact figurine. Use Image 2 for the wooden windowsill, soft side light, warm neutral wall and composition..."></textarea>
+            <div class="label-row">
+              <label for="genPrompt">Generation Prompt</label>
+              <div class="magic-inline-controls">
+                <button id="btnUndoMagicGen" type="button" class="mini-link-btn muted hidden" title="Restore original prompt">Undo</button>
+                <button id="btnMagicPrompt" type="button" class="magic-btn" title="Expand a brief idea (any language) into a studio-grade English prompt using your attached references (~$0.003)">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+                  <span>Magic Prompt</span>
+                </button>
+              </div>
+            </div>
+            <div class="magic-style-row">
+              <span class="magic-style-label">Magic style:</span>
+              <select id="magicStyle" class="magic-style-select">
+                <option value="auto" selected>Auto</option>
+                <option value="etsy_studio">Etsy Studio</option>
+                <option value="scale_reference">Scale Reference</option>
+                <option value="warm_lifestyle">Warm Lifestyle</option>
+                <option value="flatlay">Overhead Flat-Lay</option>
+              </select>
+            </div>
+            <textarea id="genPrompt" rows="6" placeholder="Write a full prompt OR a quick rough idea (even in Italian, e.g. 'statuetta su davanzale vicino a tazzina espresso, alta 4cm') and click Magic Prompt..."></textarea>
             <div class="quick-chips">
               <button class="chip gen-chip" data-template="scale">Etsy Scale (Img 1 + Img 2)</button>
               <button class="chip gen-chip" data-template="studio">Clean Studio (Img 1)</button>
@@ -238,8 +257,17 @@
             </div>
 
             <div class="form-group">
-              <label for="componentPrompt">How would you like to edit this component?</label>
-              <textarea id="componentPrompt" rows="4" placeholder="Example: Lay the figurine flat on the palm aligned diagonally parallel to the fingers, or change the glaze to matte sage green..."></textarea>
+              <div class="label-row">
+                <label for="componentPrompt">How would you like to edit this component?</label>
+                <div class="magic-inline-controls">
+                  <button id="btnUndoMagicComp" type="button" class="mini-link-btn muted hidden" title="Restore original note">Undo</button>
+                  <button id="btnRefineCompPrompt" type="button" class="magic-btn" title="Refine your rough edit note into a precise English instruction for Nano Banana 3 (~$0.002)">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+                    <span>Refine</span>
+                  </button>
+                </div>
+              </div>
+              <textarea id="componentPrompt" rows="4" placeholder="Write a quick note (e.g. 'lay flat parallel to fingers' or 'sage green matte glaze') and optionally click Refine..."></textarea>
               <div class="quick-chips">
                 <button class="chip comp-chip" data-chip="Lay this object flat and rotate it to align parallel with ">Rotate / Lay flat</button>
                 <button class="chip comp-chip" data-chip="Change color and material to ">Change color</button>
