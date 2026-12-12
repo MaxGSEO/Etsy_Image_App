@@ -1,0 +1,9 @@
+gemini_token.txt
+.env
+.venv/
+__pycache__/
+*.pyc
+outputs/
+studio.db
+studio.db-wal
+studio.db-shm

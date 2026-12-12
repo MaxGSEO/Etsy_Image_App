@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Etsy Image Studio — Nano Banana 3</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="ambient-bg"></div>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-dot"></div>
+        <span class="brand-title">Etsy Image Studio</span>
+        <span class="brand-badge">Nano Banana 3</span>
+      </div>
+
+      <!-- Primary 3-Mode Workflow Switcher -->
+      <div class="mode-switcher" role="tablist" aria-label="Workspace mode">
+        <button id="modeBtnCreate" class="mode-tab active" data-mode="create">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+          Create New
+        </button>
+        <button id="modeBtnEdit" class="mode-tab" data-mode="edit">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" stroke-dasharray="3 3"/><path d="m14.5 14.5 5 5"/></svg>
+          Edit / Select
+        </button>
+        <button id="modeBtnGallery" class="mode-tab" data-mode="gallery">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          Gallery &amp; Team
+          <span id="galleryCountPill" class="tab-count">0</span>
+        </button>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="tokenStatus" class="status-pill">Checking API...</span>
+        <span id="costBadge" class="cost-pill" title="Estimated total API spend recorded in database">~$0.000</span>
+
+        <button id="btnUndo" class="ghost-btn icon-only" disabled title="Previous version">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+        </button>
+        <button id="btnCompare" class="ghost-btn" disabled title="Press and hold to compare with v1">
+          Compare
+        </button>
+        <label class="ghost-btn upload-trigger" title="Upload an existing photo to edit">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Upload Photo
+          <input id="mainFileInput" type="file" accept="image/*" hidden />
+        </label>
+        <button id="btnDownload" class="primary-btn compact" disabled>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download PNG
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Editor Workspace -->
+    <main id="editorWorkspace" class="workspace">
+      <!-- Labeled Far-Left Tool Rail -->
+      <nav class="tool-rail" aria-label="Editing tools">
+        <button class="rail-btn active" data-tool="generate">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/>
+          </svg>
+          <span>Generate</span>
+        </button>
+
+        <div class="rail-divider"></div>
+
+        <button class="rail-btn" data-tool="select">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" stroke-dasharray="3.2 3.2"/>
+            <path d="m14.5 14.5 5 5"/>
+            <path d="m14.5 14.5 1.2 4.3 1.4-1.4 1.4-1.4z" fill="currentColor"/>
+          </svg>
+          <span>Select</span>
+        </button>
+
+        <button class="rail-btn" data-tool="brush">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/>
+            <path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/>
+          </svg>
+          <span>Brush</span>
+        </button>
+
+        <button class="rail-btn" data-tool="global">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="5" width="18" height="14" rx="3"/>
+            <path d="M8 10h.01M16 14h.01M9 15l6-6"/>
+          </svg>
+          <span>Global</span>
+        </button>
+
+        <button class="rail-btn" data-tool="history">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+            <polyline points="2 12 12 17 22 12"/>
+            <polyline points="2 17 12 22 22 17"/>
+          </svg>
+          <span>Versions</span>
+        </button>
+      </nav>
+
+      <!-- Side Inspector Panel -->
+      <aside class="inspector-panel">
+        <!-- PANEL: CREATE NEW -->
+        <section id="panel-generate" class="tool-panel active">
+          <div class="panel-header">
+            <h2>Create New</h2>
+            <button id="btnClearRefs" class="text-btn hidden">Clear refs</button>
+          </div>
+          <p class="panel-hint">Generate a new photograph from scratch or combine up to 6 numbered references (<strong>Image 1</strong>, <strong>Image 2</strong>...).</p>
+
+          <div class="form-group">
+            <div class="label-row">
+              <label>Reference Images (optional)</label>
+              <button id="btnAddCurrentAsRef" class="mini-link-btn hidden" title="Add the current stage photo as a reference">
+                + Use current photo
+              </button>
+            </div>
+
+            <label id="refDropzone" class="drop-refs">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Drag &amp; drop or click to add <strong>Image 1, Image 2...</strong></span>
+              <input id="refFilesInput" type="file" accept="image/*" multiple hidden />
+            </label>
+
+            <div id="refList" class="ref-list"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="genPrompt">Generation Prompt</label>
+            <textarea id="genPrompt" rows="6" placeholder="Example: Generate one photorealistic square product photograph. Use Image 1 as the sole reference for the exact figurine. Use Image 2 for the wooden windowsill, soft side light, warm neutral wall and composition..."></textarea>
+            <div class="quick-chips">
+              <button class="chip gen-chip" data-template="scale">Etsy Scale (Img 1 + Img 2)</button>
+              <button class="chip gen-chip" data-template="studio">Clean Studio (Img 1)</button>
+              <button class="chip gen-chip" data-template="lifestyle">Warm Lifestyle</button>
+            </div>
+          </div>
+
+          <div class="controls-grid three-col">
+            <div class="form-group">
+              <label for="genAspect">Aspect Ratio</label>
+              <select id="genAspect">
+                <option value="1:1" selected>1:1 Etsy</option>
+                <option value="4:5">4:5 Portrait</option>
+                <option value="4:3">4:3 Classic</option>
+                <option value="3:4">3:4 Tall</option>
+                <option value="16:9">16:9 Wide</option>
+                <option value="9:16">9:16 Story</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="genSize">Resolution</label>
+              <select id="genSize">
+                <option value="1K" selected>1K ($0.038)</option>
+                <option value="2K">2K ($0.055)</option>
+                <option value="4K">4K ($0.118)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="genThinking">Fidelity</label>
+              <select id="genThinking">
+                <option value="minimal">Fast</option>
+                <option value="medium" selected>Balanced</option>
+                <option value="high">High</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="checkbox-row">
+            <input id="chkAutoSelect" type="checkbox" checked />
+            <span>Auto-open in <strong>Select</strong> after generation</span>
+          </label>
+
+          <button id="btnGenerate" class="primary-btn full">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+            Generate with Nano Banana 3
+          </button>
+        </section>
+
+        <!-- PANEL: SELECT -->
+        <section id="panel-select" class="tool-panel">
+          <div class="panel-header">
+            <h2>Select</h2>
+            <button id="btnReanalyze" class="text-btn" title="Re-run component detection (~$0.005)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              Detect
+            </button>
+          </div>
+
+          <div id="selectListView">
+            <div id="selectEmptyHint" class="empty-card">
+              Upload a photo, open one from the <strong>Gallery</strong>, or create a new one in <strong>Generate</strong>, then click <strong>Detect</strong>.
+            </div>
+            <div id="componentList" class="component-list"></div>
+          </div>
+
+          <div id="selectDetailView" class="detail-view hidden">
+            <button id="btnBackToList" class="back-btn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+              All components
+            </button>
+
+            <div class="selected-summary">
+              <canvas id="selectedThumb" class="selected-thumb" width="68" height="68"></canvas>
+              <div class="selected-meta">
+                <div id="selectedTitle" class="selected-title"></div>
+                <div id="selectedDesc" class="selected-desc"></div>
+                <div id="selectedColors" class="color-dots"></div>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>Edit Mode</label>
+              <div class="brush-mode-toggle" id="selectEditModeGroup">
+                <button id="selectModeSmart" class="seg-btn active" type="button" title="Sees full scene so the object can rotate, lay flat, move, or resize naturally (Gemini Select behavior)">Smart Context</button>
+                <button id="selectModeHard" class="seg-btn" type="button" title="Locks every pixel outside the contour mask — best for in-place color or material swaps">Strict Mask Lock</button>
+              </div>
+              <div id="selectModeHint" class="panel-hint" style="font-size:11.5px;">Full-scene aware: can rotate, lay flat, move, or resize this object relative to the scene.</div>
+            </div>
+
+            <div class="form-group">
+              <label for="componentPrompt">How would you like to edit this component?</label>
+              <textarea id="componentPrompt" rows="4" placeholder="Example: Lay the figurine flat on the palm aligned diagonally parallel to the fingers, or change the glaze to matte sage green..."></textarea>
+              <div class="quick-chips">
+                <button class="chip comp-chip" data-chip="Lay this object flat and rotate it to align parallel with ">Rotate / Lay flat</button>
+                <button class="chip comp-chip" data-chip="Change color and material to ">Change color</button>
+                <button class="chip comp-chip" data-chip="Slightly reduce the size while keeping realistic proportions and the base firmly resting on the same surface">Resize</button>
+                <button class="chip comp-chip" data-chip="Remove this object completely and naturally reconstruct the surface and background behind it">Remove</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div class="label-row">
+                <label>Reference photo for this edit (optional)</label>
+                <button id="btnClearCompRef" class="mini-link-btn hidden">Remove</button>
+              </div>
+              <label class="drop-refs compact-ref" id="compRefDrop">
+                <span id="compRefLabel">+ Attach reference image to replace or match</span>
+                <input id="compRefInput" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+
+            <div class="controls-grid">
+              <div class="form-group">
+                <label for="selectImageSize">Resolution</label>
+                <select id="selectImageSize">
+                  <option value="1K" selected>1K (~$0.038)</option>
+                  <option value="2K">2K Etsy (~$0.055)</option>
+                  <option value="4K">4K (~$0.118)</option>
+                </select>
+              </div>
+              <div class="form-group" id="selectThinkingGroup">
+                <label for="selectThinking">Spatial Precision</label>
+                <select id="selectThinking">
+                  <option value="minimal">Fast</option>
+                  <option value="medium">Balanced</option>
+                  <option value="high" selected>High</option>
+                </select>
+              </div>
+              <div class="form-group hidden" id="selectDilateGroup">
+                <label for="selectDilate">Mask margin: <span id="selectDilateVal">12</span>px</label>
+                <input id="selectDilate" type="range" min="0" max="40" value="12" />
+              </div>
+            </div>
+
+            <div class="action-stack">
+              <button id="btnApplyComponentEdit" class="primary-btn full">
+                Apply Smart Edit (Full Context)
+              </button>
+              <div class="secondary-row">
+                <button id="btnRefineWithBrush" class="ghost-btn flex-1">
+                  Refine with Brush
+                </button>
+                <button id="btnExtractCutout" class="ghost-btn flex-1" title="Extract this component onto a transparent PNG">
+                  PNG Cutout
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- PANEL: MANUAL BRUSH -->
+        <section id="panel-brush" class="tool-panel">
+          <div class="panel-header">
+            <h2>Mask Brush</h2>
+            <button id="btnClearMask" class="text-btn">Clear</button>
+          </div>
+          <p class="panel-hint">Paint directly on the photo to mark the exact pixels to edit. Unpainted pixels stay locked by Nano Banana 3 Hard Masking.</p>
+
+          <div class="brush-mode-toggle">
+            <button id="brushModeAdd" class="seg-btn active">Paint (+)</button>
+            <button id="brushModeErase" class="seg-btn">Eraser (−)</button>
+          </div>
+
+          <div class="form-group">
+            <label for="brushSize">Brush size: <span id="brushSizeVal">38</span>px</label>
+            <input id="brushSize" type="range" min="8" max="120" value="38" />
+          </div>
+
+          <div class="form-group">
+            <label for="brushPrompt">Edit instruction for masked area</label>
+            <textarea id="brushPrompt" rows="4" placeholder="Example: Replace the painted area with a small dried eucalyptus sprig resting naturally on the wooden sill..."></textarea>
+          </div>
+
+          <div class="controls-grid">
+            <div class="form-group">
+              <label for="brushImageSize">Resolution</label>
+              <select id="brushImageSize">
+                <option value="1K" selected>1K (~$0.038)</option>
+                <option value="2K">2K Etsy (~$0.055)</option>
+                <option value="4K">4K (~$0.118)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="brushThinking">Precision</label>
+              <select id="brushThinking">
+                <option value="minimal">Fast</option>
+                <option value="medium" selected>Balanced</option>
+                <option value="high">High</option>
+              </select>
+            </div>
+          </div>
+
+          <button id="btnApplyBrushEdit" class="primary-btn full">
+            Apply Masked Edit
+          </button>
+        </section>
+
+        <!-- PANEL: GLOBAL EDIT -->
+        <section id="panel-global" class="tool-panel">
+          <div class="panel-header">
+            <h2>Global Edit</h2>
+          </div>
+          <p class="panel-hint">Adjust the entire photograph without a mask (lighting, color grading, overall mood, or upscaling to 2K/4K).</p>
+
+          <div class="form-group">
+            <label for="globalPrompt">Global edit instructions</label>
+            <textarea id="globalPrompt" rows="5" placeholder="Example: Make the window light from the left slightly warmer like late morning sun while keeping every object and proportion identical..."></textarea>
+          </div>
+
+          <div class="controls-grid">
+            <div class="form-group">
+              <label for="globalSize">Output Resolution</label>
+              <select id="globalSize">
+                <option value="1K">1K (~$0.038)</option>
+                <option value="2K" selected>2K Etsy (~$0.055)</option>
+                <option value="4K">4K (~$0.118)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="globalAspect">Aspect Ratio</label>
+              <select id="globalAspect">
+                <option value="auto" selected>Keep current</option>
+                <option value="1:1">1:1 Square</option>
+                <option value="4:5">4:5 Portrait</option>
+                <option value="4:3">4:3 Classic</option>
+              </select>
+            </div>
+          </div>
+
+          <button id="btnApplyGlobal" class="primary-btn full">
+            Apply Global Edit
+          </button>
+        </section>
+
+        <!-- PANEL: VERSIONS & DB -->
+        <section id="panel-history" class="tool-panel">
+          <div class="panel-header">
+            <h2>Saved Versions</h2>
+            <button id="btnOpenGalleryFromVersions" class="text-btn">Open Gallery →</button>
+          </div>
+
+          <div id="lineageSection" class="version-section hidden">
+            <div class="section-subhead">Current photo version tree</div>
+            <div id="lineageList" class="history-list"></div>
+          </div>
+
+          <div class="version-section">
+            <div class="section-subhead">All images in database</div>
+            <div id="historyList" class="history-list"></div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Main Visual Stage (Right) -->
+      <section class="stage-area" id="stageDropzone">
+        <div id="emptyStage" class="empty-stage-dual">
+          <div class="dual-hero-title">How would you like to start?</div>
+          <div class="dual-cards">
+            <div class="start-card" id="startCardCreate">
+              <div class="start-card-icon accent">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+              </div>
+              <h3>Create Image from Scratch</h3>
+              <p>Add numbered references (<strong>Image 1, Image 2...</strong>) on the left, write your prompt, and generate a product shot with Nano Banana 3.</p>
+              <button id="btnFocusCreate" class="primary-btn compact">Start Generating</button>
+            </div>
+
+            <div class="start-card" id="startCardUpload">
+              <div class="start-card-icon">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </div>
+              <h3>Edit an Uploaded Photo</h3>
+              <p>Drag &amp; drop or choose a photo from your computer to use smart <strong>Select</strong>, manual <strong>Brush</strong>, and Hard Mask editing.</p>
+              <label class="ghost-btn upload-trigger">
+                Choose File
+                <input id="stageFileInput" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+          </div>
+          <button id="btnOpenSavedGallery" class="ghost-btn hidden">
+            Open Saved Gallery (<span id="savedCountText">0</span> images)
+          </button>
+        </div>
+
+        <div id="canvasWrapper" class="canvas-wrapper hidden">
+          <img id="stageImage" alt="Current photo" draggable="false" />
+          <img id="compareImage" class="compare-overlay hidden" alt="Original v1 comparison" draggable="false" />
+          <canvas id="previewCanvas" class="overlay-canvas"></canvas>
+          <canvas id="maskCanvas" class="overlay-canvas"></canvas>
+          <div id="pinsLayer" class="pins-layer"></div>
+
+          <div id="stageLoading" class="stage-loading hidden">
+            <div class="spinner"></div>
+            <div id="loadingText" class="loading-text">Processing with Nano Banana 3...</div>
+          </div>
+
+          <div id="compareTag" class="compare-tag hidden">Original Version (v1)</div>
+        </div>
+
+        <!-- Instant Review & Versioning Bar below Stage -->
+        <div id="stageReviewBar" class="stage-review-bar hidden">
+          <button id="stageVersionChip" class="version-chip" title="View all versions of this photo in Gallery">v1</button>
+
+          <button id="stageFlagBtn" class="review-pill-btn" title="Flag this image for team review">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+            <span>Flag for Team</span>
+          </button>
+
+          <button id="stageOkBtn" class="review-pill-btn ok-btn" title="Mark as approved (OK)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg>
+            <span>OK</span>
+          </button>
+
+          <div id="stageStars" class="star-group" title="Rate 1-3 stars (click active star again to clear)">
+            <button class="star-btn" data-star="1">★</button>
+            <button class="star-btn" data-star="2">★</button>
+            <button class="star-btn" data-star="3">★</button>
+          </div>
+
+          <input id="stageReviewNote" class="inline-note-input" type="text" placeholder="Team note (press Enter to save)..." />
+        </div>
+
+        <div id="stageMeta" class="stage-meta hidden">
+          <span id="metaResolution"></span>
+          <span id="metaModeHint"></span>
+        </div>
+      </section>
+    </main>
+
+    <!-- FULL-WORKSPACE GALLERY & TEAM APPROVAL VIEW -->
+    <section id="galleryWorkspace" class="gallery-workspace hidden">
+      <div class="gallery-toolbar">
+        <div class="gallery-title-block">
+          <h2>Gallery &amp; Team Approval</h2>
+          <div id="galleryStatsText" class="gallery-stats">0 saved images</div>
+        </div>
+
+        <div class="gallery-filters">
+          <button id="filterFlaggedBtn" class="filter-pill">
+            ⚑ Flagged Only <span id="flaggedCountBadge" class="pill-badge">0</span>
+          </button>
+
+          <div class="filter-seg" id="filterStatusGroup">
+            <button class="fseg-btn active" data-status="all">All</button>
+            <button class="fseg-btn" data-status="approved">✓ Approved (OK)</button>
+            <button class="fseg-btn" data-status="pending">Pending</button>
+          </div>
+
+          <div class="filter-seg" id="filterRatingGroup">
+            <button class="fseg-btn active" data-rating="0">All Ratings</button>
+            <button class="fseg-btn" data-rating="1">★ 1+</button>
+            <button class="fseg-btn" data-rating="2">★★ 2+</button>
+            <button class="fseg-btn" data-rating="3">★★★ 3</button>
+          </div>
+
+          <label class="checkbox-row compact-check">
+            <input id="filterLatestOnly" type="checkbox" />
+            <span>Latest version only</span>
+          </label>
+
+          <input id="gallerySearch" class="gallery-search" type="search" placeholder="Search label, prompt, or note..." />
+
+          <button id="btnClearGroupFilter" class="mini-link-btn hidden">← Show all groups</button>
+        </div>
+      </div>
+
+      <div id="galleryGrid" class="gallery-grid"></div>
+      <div id="galleryEmpty" class="gallery-empty hidden">
+        No images match the current filters. Try clearing a filter or generating/uploading new photos.
+      </div>
+    </section>
+  </div>
+
+  <!-- TEAM PRESENTATION LIGHTBOX MODAL -->
+  <div id="lightboxModal" class="lightbox-modal hidden">
+    <div class="lightbox-backdrop" id="lightboxBackdrop"></div>
+    <div class="lightbox-content">
+      <button id="lbPrev" class="lb-nav lb-prev" title="Previous (←)">‹</button>
+      <div class="lb-main">
+        <div class="lb-top">
+          <div class="lb-title-wrap">
+            <span id="lbVersionBadge" class="version-chip">v1</span>
+            <h3 id="lbTitle"></h3>
+            <span id="lbCounter" class="lb-counter"></span>
+          </div>
+          <div class="lb-top-actions">
+            <button id="lbOpenEditor" class="ghost-btn">Open in Editor</button>
+            <button id="lbDownload" class="ghost-btn">Download PNG</button>
+            <button id="lbClose" class="ghost-btn icon-only" title="Close (Esc)">✕</button>
+          </div>
+        </div>
+
+        <div class="lb-stage">
+          <img id="lbImage" alt="" />
+        </div>
+
+        <div class="lb-footer">
+          <div class="lb-review-controls">
+            <button id="lbFlagBtn" class="review-pill-btn" title="Shortcut: F">
+              ⚑ <span>Flag for Team</span>
+            </button>
+            <button id="lbOkBtn" class="review-pill-btn ok-btn" title="Shortcut: O">
+              ✓ <span>OK Approved</span>
+            </button>
+            <div id="lbStars" class="star-group large" title="Shortcuts: 1, 2, 3">
+              <button class="star-btn" data-star="1">★</button>
+              <button class="star-btn" data-star="2">★</button>
+              <button class="star-btn" data-star="3">★</button>
+            </div>
+            <input id="lbNoteInput" class="inline-note-input lb-note" type="text" placeholder="Team approval note (press Enter to save)..." />
+          </div>
+          <div id="lbPromptPreview" class="lb-prompt"></div>
+        </div>
+      </div>
+      <button id="lbNext" class="lb-nav lb-next" title="Next (→)">›</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

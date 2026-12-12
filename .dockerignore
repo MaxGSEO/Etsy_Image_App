@@ -1,0 +1,11 @@
+.git
+.venv
+__pycache__
+*.pyc
+gemini_token.txt
+.env
+outputs
+studio.db
+studio.db-wal
+studio.db-shm
+run.bat
