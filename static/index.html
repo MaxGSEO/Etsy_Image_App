@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
-  <link rel="stylesheet" href="/static/listing.css?v=smart-1" />
+  <link rel="stylesheet" href="/static/listing.css?v=connections-1" />
 </head>
 <body>
   <div class="ambient-bg"></div>
@@ -577,6 +577,7 @@
       <div class="ls-toolbar">
         <select id="lsDraft" aria-label="Saved listings"><option value="">New listing</option></select>
         <button id="lsNew" class="ghost-btn">New listing</button>
+        <button id="lsConnections" class="ghost-btn" aria-haspopup="dialog">Connections</button>
         <button id="lsImport" class="text-btn">Import dossier</button>
         <input type="file" id="lsFile" accept=".json,application/json" hidden />
         <span id="lsStatus" role="status"></span>
@@ -624,14 +625,12 @@
             <details id="lsSearchOptions">
               <summary>Research settings · Etsy US</summary>
               <p id="lsConnection"></p>
-              <form method="post" action="/api/listings/connect" target="_blank" id="lsConnect" hidden>
-                <button class="ghost-btn">Connect eRank</button>
-              </form>
+              <button id="lsManage" class="text-btn">Check connections and quotas</button>
               <label>English search phrase<input class="text-input" id="lsSeed" maxlength="40" placeholder="Defaults to the working name" /></label>
               <label>Competitor listing URLs or IDs (up to 5)<textarea id="lsLinks" rows="2"></textarea></label>
               <label><input type="checkbox" id="lsAdaptive" checked /> Adaptive research · If fewer than 7 tags have estimates or fewer than 3 reach 20 searches, run up to four related searches across product and photo clusters and check up to 20 new phrases.</label>
               <label><input type="checkbox" id="lsCumulative" checked /> Keyword Research V4 · Reuse verified phrases from this draft. Hydrogen compares up to two previous tag sets with Decision 2. Changed product details start fresh.</label>
-              <label id="lsAutocompleteOption" hidden><input type="checkbox" id="lsAutocomplete" /> Add Scrapier autocomplete · 1 paid call</label>
+              <label id="lsAutocompleteOption" hidden><input type="checkbox" id="lsAutocomplete" /> Add Scrapier autocomplete · <span id="lsAutocompleteNote">10 credits</span></label>
               <label id="lsPrefixOption" hidden>Scrapier phrase (optional)<input class="text-input" id="lsPrefix" maxlength="40" placeholder="Defaults to the English search phrase" /></label>
             </details>
             <button id="lsResearch" class="primary-btn full">Research and draft</button>
@@ -701,6 +700,20 @@
           <details id="lsOffers"><summary>Ranked offers</summary><div></div></details>
         </aside>
       </div>
+      <dialog id="lsProviders" aria-labelledby="lsProvidersTitle">
+        <div class="ls-row"><h2 id="lsProvidersTitle">Connections</h2>
+          <button class="text-btn" id="lsProvidersDone">Done</button></div>
+        <p>Shared workspace · Account checks do not run a keyword search or paid scrape.</p>
+        <section><h3>eRank</h3><p id="lsErankState"></p>
+          <form method="post" action="/api/listings/connect" target="_blank" rel="noopener" id="lsConnect" hidden>
+            <button class="ghost-btn" id="lsSignIn">Connect eRank</button>
+          </form>
+        </section>
+        <section><h3>Scrapier</h3><p id="lsScrapierState"></p>
+          <p>Optional autocomplete costs 10 credits per page. Tag checks use eRank independently.</p></section>
+        <div class="ls-row"><button class="primary-btn" id="lsCheckProviders">Check again</button>
+          <span role="status" id="lsCheckStatus"></span></div>
+      </dialog>
       <dialog id="lsSheet" aria-labelledby="lsSheetTitle">
         <div class="ls-row"><h2 id="lsSheetTitle">Smart Confirmation · ข้อมูลสินค้า</h2>
           <button class="text-btn" id="lsCloseSheet">Done · เสร็จสิ้น</button></div>
@@ -795,7 +808,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/listing.js?v=smart-1"></script>
-  <script src="/static/app.js?v=smart-1"></script>
+  <script src="/static/listing.js?v=connections-1"></script>
+  <script src="/static/app.js?v=connections-1"></script>
 </body>
 </html>

@@ -84,8 +84,12 @@
 #lsRows .selected button { color:var(--accent); font-weight:600; }
 #lsOffers article { padding:12px 0; border-top:1px solid var(--border); }
 #lsOffers article p { margin-top:5px; }
-#lsProposal { margin:auto; padding:25px; border:1px solid var(--border-strong); border-radius:18px; color:var(--text-main); background:#261c13; width:min(92%,640px); }
-#lsProposal::backdrop { background:#000a; }
+#lsProviders, #lsProposal { margin:auto; padding:25px; border:1px solid var(--border-strong); border-radius:18px; color:var(--text-main); background:#261c13; width:min(92%,640px); }
+#lsProviders { max-height:90dvh; overflow:auto; }
+#lsProviders section { border-top:1px solid var(--border); padding:18px 0; }
+#lsProviders p { margin:8px 0 14px; }
+#lsProviders :is(#lsErankState,#lsScrapierState) { font-size:16px; color:var(--text-main); }
+#lsProviders::backdrop, #lsProposal::backdrop { background:#000a; }
 #lsSheet { margin:auto; width:min(94vw,780px); max-height:90vh; padding:0 22px 20px; background:#261c13; color:var(--text-main); border:1px solid var(--border-strong); border-radius:18px; }
 #lsSheet::backdrop { background:#000b; }
 #lsSheet .ls-row { position:sticky; top:0; padding:14px 0; justify-content:space-between; background:#261c13; z-index:1; }

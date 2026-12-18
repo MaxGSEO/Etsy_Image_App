@@ -316,7 +316,7 @@ class TagCheck(BaseModel):
 
 def status():
     local = os.getenv("ERANK_VIA_CHATGPT") == "1"
-    oauth = not local and bool(os.getenv("ERANK_REDIRECT_URI") and os.getenv("SESSION_SECRET"))
+    oauth = not local and bool(os.getenv("ERANK_REDIRECT_URI") and (os.getenv("ERANK_TOKEN_SECRET") or os.getenv("SESSION_SECRET")))
     return {"connect": oauth, "chatgpt": local,
             "erank": bool(shutil.which("codex")) if local else bool(os.getenv("ERANK_ACCESS_TOKEN") or (oauth and TOKEN_PATH.exists())),
             "scrapier": bool(os.getenv("SCRAPIER_API_KEY"))}
@@ -366,7 +366,7 @@ class ChatGPTeRank:
 async def chatgpt_session():
     # Windows reload mode uses a selector loop without asyncio subprocess support.
     env = {k: v for k, v in os.environ.items() if k not in {
-        "SCRAPIER_API_KEY", "SESSION_SECRET", "GEMINI_API_KEY", "APP_PASSWORD", "ERANK_ACCESS_TOKEN"}}
+        "SCRAPIER_API_KEY", "ERANK_TOKEN_SECRET", "SESSION_SECRET", "GEMINI_API_KEY", "APP_PASSWORD", "ERANK_ACCESS_TOKEN"}}
     process = subprocess.Popen([shutil.which("codex"), "app-server"], env=env, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -387,7 +387,7 @@ async def chatgpt_session():
 
 
 def cipher():
-    key = hashlib.sha256(("listing-oauth:" + os.environ["SESSION_SECRET"]).encode()).digest()
+    key = hashlib.sha256(("listing-oauth:" + (os.getenv("ERANK_TOKEN_SECRET") or os.environ["SESSION_SECRET"])).encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
 
 
@@ -413,17 +413,19 @@ async def connect(request: Request):
         raise HTTPException(403, "Open Studio at the configured callback origin.")
     verifier, state = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            reg = await client.post(OAUTH + "register", json={
-                "client_name": "Studio Listing Assistant", "redirect_uris": [callback],
-                "token_endpoint_auth_method": "none", "response_types": ["code"],
-                "grant_types": ["authorization_code", "refresh_token"], "scope": "mcp:use",
-            })
-            reg.raise_for_status()
-            client_id = reg.json()["client_id"]
-    except Exception:
-        raise HTTPException(502, "eRank registration failed. Check the callback and provider availability.")
+    client_id = os.getenv("ERANK_CLIENT_ID", "").strip()
+    if not client_id:
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                reg = await client.post(OAUTH + "register", json={
+                    "client_name": "Studio Listing Assistant", "redirect_uris": [callback],
+                    "token_endpoint_auth_method": "none", "response_types": ["code"],
+                    "grant_types": ["authorization_code", "refresh_token"], "scope": "mcp:use",
+                })
+                reg.raise_for_status()
+                client_id = reg.json()["client_id"]
+        except Exception:
+            raise HTTPException(502, "eRank registration failed. Check the callback and provider availability.")
     query = urlencode(dict(client_id=client_id, redirect_uri=callback, state=state, response_type="code",
                            scope="mcp:use", resource=MCP, code_challenge=challenge, code_challenge_method="S256"))
     response = RedirectResponse(OAUTH + "authorize?" + query, status_code=303)
@@ -546,15 +548,20 @@ async def carry_history(session, evidence, previous, tags):
         evidence.warnings.append("Some previous phrases could not be verified today and were omitted.")
 
 
+async def keyword_quota(session):
+    limits = await call(session, "get_account_limits")
+    quota = limits.get("capabilities", {}).get("keyword_research", {}).get("limits", {}).get("searches_per_day", {})
+    return {k: quota.get(k) for k in ("remaining", "used", "limit", "resets_at", "unlimited", "is_exhausted")}
+
+
 async def collect(session, req):
     if isinstance(req, AdaptiveSearch):
         plan = adaptive_plan(req)
         if not plan:
             return req.evidence.adaptive
-    limits = await call(session, "get_account_limits")
-    quota = limits.get("capabilities", {}).get("keyword_research", {}).get("limits", {}).get("searches_per_day", {})
+    quota = await keyword_quota(session)
     if quota.get("is_exhausted"):
-        raise ValueError("Daily keyword quota exhausted")
+        raise HTTPException(429, "Daily eRank searches exhausted. Check Connections for the reset time.")
     if isinstance(req, AdaptiveSearch):
         return await expand_keywords(session, req, plan)
     if isinstance(req, TagCheck):
@@ -587,6 +594,10 @@ async def collect(session, req):
                 evidence.suggestions = [item["query"].strip() for item in res.json()["data"]["suggestions"][:40]]
                 for phrase in evidence.suggestions:
                     sources.setdefault(phrase.lower(), "Scrapier autocomplete")
+        except httpx.HTTPStatusError as exc:
+            reason = {402: "Insufficient Scrapier credits", 401: "Missing Scrapier key",
+                      403: "Invalid Scrapier key", 429: "Scrapier rate limited"}.get(exc.response.status_code, "Autocomplete unavailable")
+            evidence.warnings.append(reason + ". Only eRank data was used.")
         except Exception:
             evidence.warnings.append("Autocomplete unavailable. Only eRank data was used.")
     ranked = await call(session, "list_keyword_top_listings", keyword=seed, country="usa", limit=15)
@@ -640,29 +651,87 @@ async def collect(session, req):
     return evidence
 
 
-@router.post("/research")
-async def research(req: AdaptiveSearch | TagCheck | Search, request: Request):
-    if isinstance(req, AdaptiveSearch) and not adaptive_plan(req):
-        return req.evidence.adaptive
+def local_connector(request):
     local = status()["chatgpt"]
     if local and (request.url.hostname not in {"localhost", "127.0.0.1", "::1"} or
                   not request.client or request.client.host not in {"127.0.0.1", "::1"}):
         raise HTTPException(403, "Open Studio on this computer to use the ChatGPT connector.")
+    return local
+
+
+async def erank_request(local, req=None):
+    async def execute(session):
+        if req is None:
+            return await keyword_quota(session)
+        return await collect(session, req)
+
+    if local:
+        async with chatgpt_session() as session:
+            return await execute(session)
+    token = await access_token()
+    async with httpx.AsyncClient(headers={"Authorization": "Bearer " + token}, timeout=30) as client:
+        # Leave the MCP task groups before propagating application errors.
+        error = None
+        async with streamable_http_client(MCP, http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                try:
+                    return await execute(session)
+                except HTTPException as exc:
+                    error = exc
+        if error:
+            raise error
+
+
+@router.post("/connections")
+async def connections(request: Request):
+    config = status()
+    local = local_connector(request)
+
+    async def erank_check():
+        if not config["erank"]:
+            return {"status": "Sign in required" if config["connect"] else "Not configured"}
+        try:
+            async with asyncio.timeout(25):
+                quota = await erank_request(local)
+                if all(value is None for value in quota.values()):
+                    return {"status": "Connected · quota unknown"}
+                return {"status": "Quota exhausted" if quota["is_exhausted"] else "Connected", "quota": quota}
+        except Exception:
+            return {"status": "Check failed. Verify access or reconnect."}
+
+    async def scrapier_check():
+        if not config["scrapier"]:
+            return {"status": "Not configured"}
+        try:
+            async with asyncio.timeout(18), httpx.AsyncClient(headers={"X-API-Key": os.environ["SCRAPIER_API_KEY"]}) as client:
+                async with streamable_http_client("https://mcp.scrapier.io/mcp", http_client=client) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        balance = (await call(session, "get_account")).get("credit_balance")
+                        if type(balance) not in (int, float):
+                            return {"status": "Connected · balance unknown"}
+                        return {"status": "Connected" if balance >= 10 else "Connected · insufficient credits",
+                                "credits": balance}
+        except Exception:
+            return {"status": "Check failed. Verify API key or service."}
+
+    erank, scrapier = await asyncio.gather(erank_check(), scrapier_check())
+    return {"erank": erank, "scrapier": scrapier, "mode": "Local ChatGPT" if local else "Direct MCP"}
+
+
+@router.post("/research")
+async def research(req: AdaptiveSearch | TagCheck | Search, request: Request):
+    if isinstance(req, AdaptiveSearch) and not adaptive_plan(req):
+        return req.evidence.adaptive
+    local = local_connector(request)
     if not status()["erank"]:
         raise HTTPException(409, "Connect eRank first or draft from seller facts.")
     if isinstance(req, Search) and req.autocomplete and not status()["scrapier"]:
         raise HTTPException(409, "Scrapier is not configured.")
     try:
         async with asyncio.timeout(100):
-            if local:
-                async with chatgpt_session() as session:
-                    return await collect(session, req)
-            token = await access_token()
-            async with httpx.AsyncClient(headers={"Authorization": "Bearer " + token}, timeout=30) as client:
-                async with streamable_http_client(MCP, http_client=client) as (read, write, _):
-                    async with ClientSession(read, write) as session:
-                        await session.initialize()
-                        return await collect(session, req)
+            return await erank_request(local, req)
     except HTTPException:
         raise
     except Exception:

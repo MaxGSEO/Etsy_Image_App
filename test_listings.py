@@ -118,6 +118,36 @@ class ListingsTest(unittest.TestCase):
             self.assertNotIn(b"private", research.TOKEN_PATH.read_bytes())
             self.assertEqual(self.client.get("/api/listings/callback", params=params).status_code,400)
 
+    def test_registered_oauth_client_and_direct_checks(self):
+        import research
+        from contextlib import asynccontextmanager
+        from urllib.parse import urlparse, parse_qs
+        @asynccontextmanager
+        async def transport(*args, **kwargs):
+            yield None, None, None
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, ERANK_CLIENT_ID="registered", SCRAPIER_API_KEY="hidden"))
+            post = stack.enter_context(patch.object(research.httpx.AsyncClient, "post", new=AsyncMock()))
+            response = self.client.post("/api/listings/connect", headers={"origin":"http://testserver"}, follow_redirects=False)
+            self.assertEqual(parse_qs(urlparse(response.headers["location"]).query)["client_id"], ["registered"])
+            post.assert_not_called()
+            stack.enter_context(patch.dict(os.environ, ERANK_ACCESS_TOKEN="secret"))
+            stack.enter_context(patch.object(research, "streamable_http_client", transport))
+            stack.enter_context(patch.object(research, "ClientSession", return_value=AsyncMock()))
+            async def account(session, tool):
+                if tool == "get_account":
+                    return {"email":"private","credit_balance":0}
+                self.assertEqual(tool,"get_account_limits")
+                return {"capabilities":{"keyword_research":{"limits":{"searches_per_day":{"remaining":7}}}}}
+            stack.enter_context(patch.object(research, "call", account))
+            result = self.client.post("/api/listings/connections")
+            self.assertEqual(result.json()["erank"]["quota"]["remaining"],7)
+            self.assertEqual(result.json()["scrapier"]["credits"],0)
+            for private in ("secret","private","hidden"):
+                self.assertNotIn(private,result.text)
+            with patch.object(research, "keyword_quota", new=AsyncMock(return_value={"is_exhausted":True})):
+                self.assertEqual(self.client.post("/api/listings/research",json={"tags":["teak elephant"]}).status_code,429)
+
     def test_local_chatgpt_scope(self):
         import asyncio
         import research

@@ -42,6 +42,12 @@ Open Product details and enter the product name and known facts. Add originals, 
 
 Final editorial review can start directly from confirmed facts when no eRank research is attached. This path generates unmeasured tags. With eRank evidence, accept a current tag review first. Gemini 4 Hydrogen is preselected for new listings. An invalid proposal or a rejected claim triggers one correction and a new check. Provider outages stop the operation. The proposal still needs manual acceptance and saving. A correction can consume an additional writer and Decision 2 call. The local ChatGPT connector is unavailable on Railway.
 
+### Connections
+
+Open Listing → Connections to check the shared eRank allowance and Scrapier balance. Use Connect eRank to authorize the workspace in a new tab, then return and check again. The checks read account metadata only. Paid autocomplete stays optional. A checked phrase can have unknown demand.
+
+For Railway use a persistent DATA_DIR, APP_PASSWORD, ERANK_CLIENT_ID, ERANK_REDIRECT_URI ending in /api/listings/callback, a stable random ERANK_TOKEN_SECRET and SCRAPIER_API_KEY. Leave ERANK_VIA_CHATGPT and ERANK_ACCESS_TOKEN unset. The dedicated secret encrypts the OAuth flow cookie and token file independently of the Studio login. Keep it stable across deployments. Changing it requires reconnecting. Registration is attempted only without a configured client ID.
+
 ### Research workflow
 
 After checking tags and building the modular copy, use **Final editorial review**. The selected writer edits the whole listing against confirmed Thai or English facts. It receives the existing copy as editable text and a restricted list of previously checked tags with their saved metrics. It does not receive the original photos, rejected observations or past photo analysis. No new market research is run. Eligibility, duplicate families, intent coverage and source quotes are checked locally. A separate Gemini Decision 2 batch checks the title, each tag and each section for support. These model checks still need seller review. Both calls use Google quota.

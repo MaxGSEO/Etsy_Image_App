@@ -498,7 +498,7 @@ def health():
 
     return {
         "status": "ok",
-        "listing_release": "smart-confirmation-2",
+        "listing_release": "connections-1",
         "token_configured": token_ok,
         "token_source": token_source,
         "image_model": IMAGE_MODEL,

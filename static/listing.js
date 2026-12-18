@@ -403,6 +403,41 @@ const listing = (() => {
     change();
   }
 
+  async function checkProviders() {
+    if ($('CheckProviders').disabled) return;
+    $('CheckProviders').disabled = true;
+    $('CheckStatus').textContent = 'Checking accounts…';
+    $('ErankState').textContent = $('ScrapierState').textContent = 'Checking…';
+    try {
+      await refresh();
+      const {mode, erank, scrapier} = await api('/connections', {});
+      const q = erank.quota;
+      const details = [mode, erank.status];
+      if (q?.unlimited) details.push('Unlimited');
+      else if (q?.remaining != null) details.push(q.remaining + ' daily searches left');
+      if (q?.resets_at) details.push('Resets ' + new Date(q.resets_at).toLocaleString());
+      $('ErankState').textContent = details.join(' · ');
+      $('ScrapierState').textContent = scrapier.status + (scrapier.credits == null ? '' : ' · ' + scrapier.credits + ' credits');
+      const low = scrapier.credits != null && scrapier.credits < 10;
+      $('Autocomplete').disabled = low;
+      if (low) {
+        $('Autocomplete').checked = false;
+        $('PrefixOption').hidden = true;
+      }
+      $('AutocompleteNote').textContent = low ? 'Insufficient credits' : '10 credits';
+      $('CheckStatus').textContent = 'Checked ' + new Date().toLocaleTimeString();
+    } catch (err) {
+      $('ErankState').textContent = $('ScrapierState').textContent = 'Status unknown';
+      $('CheckStatus').textContent = err.message;
+    } finally { $('CheckProviders').disabled = false; }
+  }
+  $('Connections').onclick = $('Manage').onclick = () => {
+    $('Providers').showModal();
+    checkProviders();
+  };
+  $('ProvidersDone').onclick = () => $('Providers').close();
+  $('CheckProviders').onclick = checkProviders;
+
   async function refresh() {
     catalog = await api('');
     options($('Draft'), [['New listing', ''], ...catalog.drafts.map(d =>
@@ -410,6 +445,7 @@ const listing = (() => {
         'v' + d.revision].filter(Boolean).join(' · '), d.id])]);
     $('Draft').value = id || '';
     $('Connect').hidden = !catalog.connect;
+    $('SignIn').textContent = catalog.erank ? 'Reconnect eRank' : 'Connect eRank';
     $('Connection').textContent = catalog.chatgpt ?
       (catalog.erank ? 'eRank via ChatGPT on this computer. Research uses your eRank quota.' :
         'Codex is missing. Open Studio on the computer with the signed-in ChatGPT eRank connector.') : catalog.erank ?
@@ -1000,6 +1036,7 @@ const listing = (() => {
   document.getElementById('modeBtnListing').onclick = () => open();
   document.getElementById('prepareListing').onclick = () => open(true);
   window.addEventListener('focus', () => {
+    if ($('Providers').open && !busy) return checkProviders();
     if (state.viewMode === 'listing' && catalog?.connect && !catalog.erank && !busy) {
       refresh().catch(() => error('Could not refresh the connection.'));
     }
