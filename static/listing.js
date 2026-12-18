@@ -676,8 +676,21 @@ const listing = (() => {
 
   async function checkTagBatch(wanted, missing, alternatives) {
     const added = await api('/research', {tags: missing, alternatives});
-    const checks = new Map([...(evidence.tag_checks || []), ...added].map(row => [key(row.phrase), row]));
-    const updated = new Set(added.map(row => key(row.phrase)));
+    const checks = new Map((evidence.tag_checks || []).map(row => [key(row.phrase), row]));
+    const updated = new Set();
+    const current = keywordMap();
+    for (const row of added) {
+      const term = key(row.phrase);
+      const existing = current.get(term);
+      // Refresh an existing measurement without losing its discovery source or intent.
+      if (wanted.has(term) && existing && evidence.source === 'eRank') {
+        const {searches, clicks, ctr, competition, checked_on, reason} = row;
+        Object.assign(existing, {searches, clicks, ctr, competition, checked_on, reason});
+      } else {
+        checks.set(term, row);
+      }
+      updated.add(term);
+    }
     // Retain all current tags before new alternatives and any remaining cached rows.
     const priority = row => wanted.has(key(row.phrase)) ? 0 : updated.has(key(row.phrase)) ? 1 : 2;
     evidence.tag_checks = [...checks.values()].sort((a,b) => priority(a) - priority(b)).slice(0,20);
