@@ -663,6 +663,7 @@
             <p id="lsTagError" role="alert"></p>
             <div class="ls-row" id="lsVerification" hidden>
               <span id="lsCoverage" role="status"></span>
+              <button id="lsMeasure" class="text-btn" title="One eRank batch. Keeps the current copy.">Verify tags only</button>
               <button id="lsFinal" class="text-btn" title="Up to one eRank batch and one Gemini call">Check tags &amp; review</button>
             </div>
           </div>
@@ -692,6 +693,11 @@
         <aside id="lsEvidence" hidden>
           <div class="ls-row"><h2>Keyword evidence</h2><button id="lsClose" class="text-btn">Close</button></div>
           <p id="lsEvidenceSource"></p>
+          <details id="lsSelected" class="ls-alternatives">
+            <summary>Current tags · Etsy US</summary>
+            <p>Checked dates use UTC. Unknown means eRank gave no search estimate. Click a tag in the listing for its source.</p>
+            <div id="lsSelectedRows"></div>
+          </details>
           <div id="lsDiscovery"></div>
           <div id="lsIntents"></div>
           <div id="lsAlternatives"></div>
@@ -808,7 +814,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/listing.js?v=connections-2"></script>
+  <script src="/static/listing.js?v=connections-3"></script>
   <script src="/static/app.js?v=connections-1"></script>
 </body>
 </html>

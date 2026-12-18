@@ -345,6 +345,7 @@ const listing = (() => {
     $('TagCount').textContent = copy.tags.length + ' / 13';
     $('Verification').hidden = !catalog.erank || !copy.tags.length;
     $('Coverage').textContent = coverage(copy.tags).label;
+    $('Measure').disabled = !!issues.length || !copy.tags.length;
     $('Final').disabled = !!issues.length || !copy.title || !copy.description;
     $('TitleCount').textContent = count(copy.title) + ' / 140';
     const long = count(copy.title) > 140 || /[\r\n]/.test(copy.title);
@@ -592,7 +593,16 @@ const listing = (() => {
       if (inspecting) box.innerHTML = marked($(name).value, active) || 'No text yet';
     }
     if (!inspecting) return;
-    const terms = [...keywordMap().values()];
+    const metrics = keywordMap();
+    const terms = [...metrics.values()];
+    $('Selected').hidden = !copy.tags.length;
+    $('SelectedRows').innerHTML = '<table><thead><tr><th>Tag</th><th>Checked</th><th>Searches</th><th>Clicks</th></tr></thead><tbody>' +
+      copy.tags.map(tag => {
+        const r = metrics.get(key(tag));
+        const cells = r?.checked_on ? [tag, r.checked_on, r.searches, r.clicks] :
+          [tag, r?.reason || 'Unchecked', '—', '—'];
+        return '<tr>' + cells.map(value => '<td>' + escapeHtml(value || 'Unknown') + '</td>').join('') + '</tr>';
+      }).join('') + '</tbody></table>';
     for (const tag of copy.tags) {
       if (!terms.some(row => key(row.phrase) === key(tag))) terms.push({phrase: tag, source: 'Draft tag'});
     }
@@ -664,6 +674,29 @@ const listing = (() => {
     $('Message').textContent = $('Status').textContent = label;
   }
 
+  async function checkTagBatch(wanted, missing, alternatives) {
+    const added = await api('/research', {tags: missing, alternatives});
+    const checks = new Map([...(evidence.tag_checks || []), ...added].map(row => [key(row.phrase), row]));
+    const updated = new Set(added.map(row => key(row.phrase)));
+    // Retain all current tags before new alternatives and any remaining cached rows.
+    const priority = row => wanted.has(key(row.phrase)) ? 0 : updated.has(key(row.phrase)) ? 1 : 2;
+    evidence.tag_checks = [...checks.values()].sort((a,b) => priority(a) - priority(b)).slice(0,20);
+    change();
+    render();
+  }
+
+  $('Measure').onclick = () => run('Checking exact tags with eRank…', async () => {
+    const tags = readCopy().tags;
+    if (!tags.length || tags.length > 13) return;
+    await checkTagBatch(new Set(tags.map(key)), tags, []);
+    toggle(true);
+    $('Selected').open = true;
+    $('Selected').scrollIntoView({block:'nearest'});
+    const {missing} = coverage(tags);
+    if (missing.length) error('Unchecked tags: ' + missing.join(', '));
+    else showToast('Tags checked. Save a revision to keep the new metrics.');
+  });
+
   async function finalReview(product, before, fresh = false) {
     const {missing} = coverage(before.tags, fresh);
     const wanted = new Set(before.tags.map(key));
@@ -671,14 +704,7 @@ const listing = (() => {
       .filter(term => !wanted.has(key(term))).slice(0, 20 - missing.length);
     if (missing.length || (fresh && alternatives.length)) {
       progress('Checking ' + missing.length + ' tags and ' + alternatives.length + ' alternatives with eRank…');
-      const added = await api('/research', {tags: missing, alternatives});
-      const checks = new Map([...(evidence.tag_checks || []), ...added].map(row => [key(row.phrase), row]));
-      const updated = new Set(added.map(row => key(row.phrase)));
-      // Retain all current tags before new alternatives and any remaining cached rows.
-      const priority = row => wanted.has(key(row.phrase)) ? 0 : updated.has(key(row.phrase)) ? 1 : 2;
-      evidence.tag_checks = [...checks.values()].sort((a,b) => priority(a) - priority(b)).slice(0,20);
-      change();
-      render();
+      await checkTagBatch(wanted, missing, alternatives);
     }
     const unchecked = coverage(before.tags).missing;
     if (unchecked.length) {

@@ -44,7 +44,7 @@ Final editorial review can start directly from confirmed facts when no eRank res
 
 ### Connections
 
-Open Listing → Connections to check the shared eRank allowance and Scrapier balance. Use Connect eRank to authorize the workspace in a new tab, then return and check again. The checks read account metadata only. Paid autocomplete stays optional. A checked phrase can have unknown demand.
+Open Listing → Connections to check the shared eRank allowance and Scrapier balance. Use Connect eRank to authorize the workspace in a new tab, then return and check again. The checks read account metadata only. Use Verify tags only for one fresh exact eRank batch without rewriting the listing or calling Gemini. View research → Current tags shows checked dates and estimates. Save a revision to keep new measurements. The original portfolio and scores reflect the earlier review. Paid autocomplete stays optional. A checked phrase can have unknown demand.
 
 For Railway use a persistent DATA_DIR, APP_PASSWORD, ERANK_CLIENT_ID, ERANK_REDIRECT_URI ending in /api/listings/callback, a stable random ERANK_TOKEN_SECRET and SCRAPIER_API_KEY. Leave ERANK_VIA_CHATGPT and ERANK_ACCESS_TOKEN unset. The dedicated secret encrypts the OAuth flow cookie and token file independently of the Studio login. Keep it stable across deployments. Changing it requires reconnecting. Registration is attempted only without a configured client ID.
 
