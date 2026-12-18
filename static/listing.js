@@ -413,8 +413,9 @@ const listing = (() => {
       const {mode, erank, scrapier} = await api('/connections', {});
       const q = erank.quota;
       const details = [mode, erank.status];
+      if (q?.plan) details.push(q.plan + ' plan');
       if (q?.unlimited) details.push('Unlimited');
-      else if (q?.remaining != null) details.push(q.remaining + ' daily searches left');
+      else if (q?.remaining != null) details.push(q.remaining + (q.limit != null ? ' of ' + q.limit : '') + ' daily searches left');
       if (q?.resets_at) details.push('Resets ' + new Date(q.resets_at).toLocaleString());
       $('ErankState').textContent = details.join(' · ');
       $('ScrapierState').textContent = scrapier.status + (scrapier.credits == null ? '' : ' · ' + scrapier.credits + ' credits');
@@ -615,7 +616,7 @@ const listing = (() => {
     $('EvidenceSource').textContent = evidence.source + ' · ' + evidence.keywords.length +
       ' keywords · ' + evidence.offers.length + ' offers. ' +
       (evidence.tag_checks?.length ? 'Follow-up lookups · ' + evidence.tag_checks.length + '. ' : '') +
-      (evidence.autocomplete_seed && !evidence.warnings.some(w => w.startsWith('Autocomplete unavailable')) ?
+      (evidence.autocomplete_seed && !evidence.warnings.some(w => w.includes('Only eRank data was used')) ?
         'Scrapier · “' + evidence.autocomplete_seed + '” · ' + evidence.suggestions.length + ' suggestions. ' : '') +
       evidence.warnings.join(' ');
     $('Rows').innerHTML = terms.length ? '<table><thead><tr><th>Keyword</th><th>Monthly searches</th><th>Used in</th></tr></thead><tbody>' +

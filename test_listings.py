@@ -138,10 +138,11 @@ class ListingsTest(unittest.TestCase):
                 if tool == "get_account":
                     return {"email":"private","credit_balance":0}
                 self.assertEqual(tool,"get_account_limits")
-                return {"capabilities":{"keyword_research":{"limits":{"searches_per_day":{"remaining":7}}}}}
+                return {"plan":{"id":"pro"},"capabilities":{"keyword_research":{"limits":{"searches_per_day":{"remaining":7}}}}}
             stack.enter_context(patch.object(research, "call", account))
             result = self.client.post("/api/listings/connections")
             self.assertEqual(result.json()["erank"]["quota"]["remaining"],7)
+            self.assertEqual(result.json()["erank"]["quota"]["plan"],"Pro")
             self.assertEqual(result.json()["scrapier"]["credits"],0)
             for private in ("secret","private","hidden"):
                 self.assertNotIn(private,result.text)

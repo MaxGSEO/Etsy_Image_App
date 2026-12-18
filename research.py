@@ -551,7 +551,13 @@ async def carry_history(session, evidence, previous, tags):
 async def keyword_quota(session):
     limits = await call(session, "get_account_limits")
     quota = limits.get("capabilities", {}).get("keyword_research", {}).get("limits", {}).get("searches_per_day", {})
-    return {k: quota.get(k) for k in ("remaining", "used", "limit", "resets_at", "unlimited", "is_exhausted")}
+    result = {k: quota.get(k) for k in ("remaining", "used", "limit", "resets_at", "unlimited", "is_exhausted")}
+    plan = (limits.get("plan") or {}).get("id")
+    if plan in ("free", "basic", "pro", "expert"):
+        result["plan"] = plan.title()
+    if result["remaining"] == 0 and not result["unlimited"]:
+        result["is_exhausted"] = True
+    return result
 
 
 async def collect(session, req):
@@ -694,7 +700,7 @@ async def connections(request: Request):
         try:
             async with asyncio.timeout(25):
                 quota = await erank_request(local)
-                if all(value is None for value in quota.values()):
+                if not quota["unlimited"] and quota["remaining"] is None and not quota["is_exhausted"]:
                     return {"status": "Connected · quota unknown"}
                 return {"status": "Quota exhausted" if quota["is_exhausted"] else "Connected", "quota": quota}
         except Exception:
