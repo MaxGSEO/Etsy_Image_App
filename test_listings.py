@@ -177,6 +177,38 @@ class ListingsTest(unittest.TestCase):
         self.assertEqual(len(result.keywords), 2)
         self.assertEqual(result.keywords[1].source, "Scrapier autocomplete")
 
+    def test_refresh_rotates_credentials_without_interactive_login(self):
+        import research, asyncio
+        old = {"client_id":"client", "access_token":"expired", "expires":0, "refresh_token":"original"}
+        with ExitStack() as stack:
+            path = research.db.DATA_DIR/"rotate.enc"
+            stack.enter_context(patch.object(research,"TOKEN_PATH",path))
+            stack.enter_context(patch.dict(os.environ,ERANK_TOKEN_SECRET="dedicated-key"))
+            path.write_bytes(research.cipher().encrypt(json.dumps(old).encode()))
+            response = Mock()
+            response.json.return_value = {"access_token":"new-access","refresh_token":"rotated","expires_in":700}
+            post = stack.enter_context(patch.object(research.httpx.AsyncClient,"post",new=AsyncMock(return_value=response)))
+            self.assertEqual(asyncio.run(research.access_token()),"new-access")
+            self.assertEqual(asyncio.run(research.access_token()),"new-access")
+            self.assertEqual(post.await_count,1)
+            self.assertEqual(post.call_args.kwargs["data"]["grant_type"],"refresh_token")
+            self.assertNotIn(b"rotated",path.read_bytes())
+            self.assertEqual(json.loads(research.cipher().decrypt(path.read_bytes()))["refresh_token"],"rotated")
+
+    def test_empty_scrapier_balance_keeps_erank_measurements(self):
+        import asyncio, research, httpx
+        res = httpx.Response(402,request=httpx.Request("GET","https://api.scrapier.io"))
+        data = {"keywords":{"teak elephant":{"avg_searches":22}}}
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ,SCRAPIER_API_KEY="test"))
+            stack.enter_context(patch.object(research,"call",new=AsyncMock(side_effect=[{}, {}, {"listings":[]},data])))
+            get=stack.enter_context(patch.object(research.httpx.AsyncClient,"get",new=AsyncMock(return_value=res)))
+            result=asyncio.run(research.collect(None,research.Search(seed="teak elephant",autocomplete=True)))
+        self.assertEqual(get.await_count,1)
+        self.assertIn("Insufficient Scrapier credits",result.warnings[0])
+        self.assertEqual(result.keywords[0].searches,"22")
+        self.assertEqual(result.keywords[0].checked_on,research.today())
+
     def test_tag_check_one_batch_and_no_scrapier(self):
         import research
         from contextlib import asynccontextmanager
