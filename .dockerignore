@@ -8,4 +8,5 @@ outputs
 studio.db
 studio.db-wal
 studio.db-shm
+.erank.*
 run.bat

@@ -1,6 +1,10 @@
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
-google-genai>=3.8.0
+google-genai==3.9.0
 pillow>=10.4.0
 python-multipart>=0.0.12
 pydantic>=2.9.0
+mcp>=1.27,<2
+httpx>=0.28,<1
+cryptography>=42
+python-dotenv>=1

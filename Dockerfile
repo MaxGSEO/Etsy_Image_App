@@ -9,11 +9,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-COPY app.py db.py AGENTS.md ./
+COPY app.py db.py listings.py research.py AGENTS.md ./
 COPY static ./static
 
 RUN mkdir -p /app/outputs
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8000} --timeout-keep-alive 300"]
+CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8000} --timeout-keep-alive 300 --no-access-log"]

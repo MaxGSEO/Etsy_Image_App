@@ -18,8 +18,11 @@ from fastapi.staticfiles import StaticFiles
 from google import genai
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from pydantic import BaseModel, Field
+from dotenv import load_dotenv
 
+load_dotenv(Path(__file__).with_name(".env"))
 import db
+import listings
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -75,6 +78,14 @@ def _is_authenticated(request: Request) -> bool:
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
+    if request.url.path.startswith("/api/listings"):
+        origin = request.headers.get("origin")
+        allowed = {str(request.base_url).rstrip("/")}
+        domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
+        if domain:
+            allowed.add("https://" + domain)
+        if origin and origin not in allowed:
+            return JSONResponse(status_code=403, content={"detail": "Open Listing Assistant in Studio."})
     password = _get_app_password()
     if not password:
         return await call_next(request)
@@ -487,6 +498,7 @@ def health():
 
     return {
         "status": "ok",
+        "listing_release": "smart-confirmation-1",
         "token_configured": token_ok,
         "token_source": token_source,
         "image_model": IMAGE_MODEL,
@@ -1245,6 +1257,15 @@ def delete_image(image_id: str):
 def get_output(filename: str):
     path = _safe_filename(filename)
     return FileResponse(path, media_type="image/png")
+
+
+app.include_router(listings.router)
+
+
+@app.post("/api/listings/generate")
+def generate_listing(req: listings.DiscoveryRequest | listings.EditorialRequest | listings.WriteRequest):
+    timeout = 150_000 if req.pipeline == "hydrogen" else 90_000
+    return listings.write_copy(req, get_genai_client(api_version="v1", timeout_ms=timeout))
 
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

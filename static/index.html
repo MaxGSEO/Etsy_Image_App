@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/listing.css?v=12" />
 </head>
 <body>
   <div class="ambient-bg"></div>
@@ -36,6 +37,7 @@
           Gallery &amp; Team
           <span id="galleryCountPill" class="tab-count">0</span>
         </button>
+        <button id="modeBtnListing" class="mode-tab" data-mode="listing">Listing</button>
       </div>
 
       <div class="topbar-actions">
@@ -554,6 +556,7 @@
             <span id="selectionCountText" class="selection-count">Click checkboxes on cards to multi-select (Shift+Click for range)</span>
           </div>
           <div class="bulk-actions hidden" id="bulkActionsGroup">
+            <button id="prepareListing" class="primary-btn compact">Prepare listing</button>
             <button id="btnBulkDownloadZip" class="primary-btn compact">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               Download ZIP (<span id="bulkZipCount">0</span>)
@@ -570,6 +573,161 @@
         No images match the current filters. Try clearing a filter or generating/uploading new photos.
       </div>
     </section>
+    <main id="listingWorkspace" class="hidden" aria-label="Listing Assistant">
+      <div class="ls-toolbar">
+        <select id="lsDraft" aria-label="Saved listings"><option value="">New listing</option></select>
+        <button id="lsNew" class="ghost-btn">New listing</button>
+        <button id="lsImport" class="text-btn">Import dossier</button>
+        <input type="file" id="lsFile" accept=".json,application/json" hidden />
+        <span id="lsStatus" role="status"></span>
+        <select id="lsVersion" aria-label="Revision history" hidden></select>
+        <button id="lsSave" class="ghost-btn">Save draft</button>
+      </div>
+      <div id="lsGrid">
+        <section class="ls-product" aria-label="Product and references">
+          <h2 id="lsNameHeading">Your product</h2>
+          <div id="lsPictures"></div>
+          <div class="ls-row">
+            <button class="text-btn" id="lsUpload">Add photo</button>
+            <input type="file" id="lsPhotoFile" accept="image/*" hidden />
+            <button class="text-btn" id="lsAddSelection" hidden>Use selected photos</button>
+          </div>
+          <button class="ghost-btn full" id="lsOpenSheet">Smart Confirmation · ข้อมูลสินค้า</button>
+          <p id="lsSheetCount"></p>
+          <details id="lsIntake" open>
+            <summary>Product details</summary>
+            <label>Working name<input class="text-input" id="lsName" maxlength="140" placeholder="What are you selling?" /></label>
+            <label>SKU (optional)<input class="text-input" id="lsSku" maxlength="64" list="productIdDatalist" /></label>
+            <label>What ships?
+              <select id="lsContents">
+                <option value="item">Standalone item</option>
+                <option value="empty">Empty display case</option>
+                <option value="assembled">Display with contents</option>
+                <option value="unsure">To be confirmed</option>
+              </select>
+            </label>
+            <label>Confirmed facts · Thai or English
+              <textarea id="lsFacts" rows="4" maxlength="4000" placeholder="Material, size, condition, included pieces…"></textarea>
+            </label>
+            <details id="lsSectionHelp">
+              <summary>Build a description from confirmed facts</summary>
+              <p>Use one verified fact per line. Start with the product and material. Add only known details such as dimensions, origin, contents, care, personalization, shipping and returns. Leave unknowns out.</p>
+              <p>Choose “Build modular description” below the description. Review each section against its source. Photos, old copy and research are excluded.</p>
+            </details>
+            <label>Listing models
+              <select id="lsPipeline">
+                <option value="default">Default writer</option>
+                <option value="hydrogen">Gemini 4 Hydrogen + Decision 2 for final tags</option>
+              </select>
+            </label>
+            <label id="lsPhotoOption" hidden><input type="checkbox" id="lsUsePhotos" /> Use up to 3 original photos in Gemini. Research starts by finding visible features and checks the draft against them.</label>
+            <details id="lsSearchOptions">
+              <summary>Research settings · Etsy US</summary>
+              <p id="lsConnection"></p>
+              <form method="post" action="/api/listings/connect" target="_blank" id="lsConnect" hidden>
+                <button class="ghost-btn">Connect eRank</button>
+              </form>
+              <label>English search phrase<input class="text-input" id="lsSeed" maxlength="40" placeholder="Defaults to the working name" /></label>
+              <label>Competitor listing URLs or IDs (up to 5)<textarea id="lsLinks" rows="2"></textarea></label>
+              <label><input type="checkbox" id="lsAdaptive" checked /> Adaptive research · If fewer than 7 tags have estimates or fewer than 3 reach 20 searches, run up to four related searches across product and photo clusters and check up to 20 new phrases.</label>
+              <label><input type="checkbox" id="lsCumulative" checked /> Keyword Research V4 · Reuse verified phrases from this draft. Hydrogen compares up to two previous tag sets with Decision 2. Changed product details start fresh.</label>
+              <label id="lsAutocompleteOption" hidden><input type="checkbox" id="lsAutocomplete" /> Add Scrapier autocomplete · 1 paid call</label>
+              <label id="lsPrefixOption" hidden>Scrapier phrase (optional)<input class="text-input" id="lsPrefix" maxlength="40" placeholder="Defaults to the English search phrase" /></label>
+            </details>
+            <button id="lsResearch" class="primary-btn full">Research and draft</button>
+            <p id="lsCost">Two Gemini calls, or three with photo research. Up to two initial eRank batches, one adaptive batch and two history refresh batches.</p>
+            <button id="lsWrite" class="ghost-btn">Draft from facts</button>
+            <p id="lsSource"></p>
+          </details>
+          <details id="lsReview" hidden><summary>Before publishing</summary><ul></ul></details>
+          <details id="lsAudit" hidden><summary>Final review · initial draft</summary><p></p><div></div></details>
+        </section>
+        <section class="ls-copy" aria-labelledby="lsHeading">
+          <div class="ls-row">
+            <h1 id="lsHeading">Listing copy</h1>
+            <button id="lsToggle" class="text-btn" aria-controls="lsEvidence" aria-expanded="false">View research</button>
+          </div>
+          <p id="lsMeta"></p>
+          <div id="lsError" role="alert" hidden></div>
+          <p id="lsWarning" role="status" hidden></p>
+          <div class="ls-field">
+            <div class="ls-row"><h2><label for="lsTitle">Title</label></h2><span id="lsTitleCount"></span>
+              <button class="text-btn" data-copy="title">Copy</button></div>
+            <textarea id="lsTitle" rows="1" placeholder="Write a title or generate a draft"></textarea>
+            <div class="ls-highlight" id="lsTitleHighlight" hidden></div>
+          </div>
+          <div class="ls-field">
+            <div class="ls-row"><h2>Tags</h2><button class="text-btn" id="lsEditTags">Edit tags</button>
+              <span id="lsTagCount"></span><button class="text-btn" data-copy="tags">Copy</button></div>
+            <div id="lsChips"></div>
+            <textarea aria-label="Tags separated by commas" rows="3" id="lsTags" placeholder="Type tags separated by commas"></textarea>
+            <p id="lsTagError" role="alert"></p>
+            <div class="ls-row" id="lsVerification" hidden>
+              <span id="lsCoverage" role="status"></span>
+              <button id="lsFinal" class="text-btn" title="Up to one eRank batch and one Gemini call">Check tags &amp; review</button>
+            </div>
+          </div>
+          <div class="ls-field">
+            <div class="ls-row"><h2><label for="lsDescription">Description</label></h2>
+              <button class="text-btn" data-copy="description">Copy</button></div>
+            <textarea id="lsDescription" rows="5" maxlength="20000" placeholder="Tell buyers what they will receive."></textarea>
+            <button class="text-btn" id="lsBuildSections">Build modular description</button>
+            <details id="lsSectionSources" hidden><summary>Confirmed facts used</summary><div></div></details>
+            <div class="ls-highlight" id="lsDescriptionHighlight" hidden></div>
+          </div>
+          <div class="ls-actions">
+            <button class="ghost-btn" id="lsEditorial">Final editorial review · ตรวจทาน</button>
+            <small>Uses Gemini and allows one automatic correction. Tags without research have no eRank metrics.</small>
+            <button class="primary-btn" id="lsAll">Copy all</button>
+            <button class="ghost-btn" id="lsDownload">Download text</button>
+            <select id="lsRewrite" aria-label="Generate a suggestion">
+              <option value="">Suggest changes…</option>
+              <option value="copy">Rewrite title and description</option>
+              <option value="title">Rewrite title</option>
+              <option value="tags">Suggest tags</option>
+              <option value="description">Rewrite description</option>
+            </select>
+          </div>
+          <p id="lsMessage" role="status"></p>
+        </section>
+        <aside id="lsEvidence" hidden>
+          <div class="ls-row"><h2>Keyword evidence</h2><button id="lsClose" class="text-btn">Close</button></div>
+          <p id="lsEvidenceSource"></p>
+          <div id="lsDiscovery"></div>
+          <div id="lsIntents"></div>
+          <div id="lsAlternatives"></div>
+          <div id="lsWhy"></div>
+          <div id="lsRows"></div>
+          <details id="lsOffers"><summary>Ranked offers</summary><div></div></details>
+        </aside>
+      </div>
+      <dialog id="lsSheet" aria-labelledby="lsSheetTitle">
+        <div class="ls-row"><h2 id="lsSheetTitle">Smart Confirmation · ข้อมูลสินค้า</h2>
+          <button class="text-btn" id="lsCloseSheet">Done · เสร็จสิ้น</button></div>
+        <p>Confirmed facts · ข้อมูลที่ยืนยันแล้ว</p>
+        <p id="lsSheetFacts"></p>
+        <p>Review each suggestion or enter your own details. Only confirmed rows go into the modular description.</p>
+        <p lang="th">ตรวจสอบหรือแก้ไขเป็นภาษาไทยได้ เลือก “ยืนยัน” เฉพาะข้อมูลที่ถูกต้อง แล้วกด “เสร็จสิ้น” และบันทึกร่าง</p>
+        <button class="primary-btn" id="lsInspect">Analyze photos & ask · วิเคราะห์รูปและสร้างคำถาม</button>
+        <p id="lsPhotoScope"></p>
+        <p role="status" id="lsSheetStatus"></p>
+        <section id="lsSmart" hidden>
+          <h3>Smart Confirmation · คำถามสำหรับผู้ขาย</h3>
+          <p lang="th">ตอบเป็นประโยคสั้น ๆ ระบุชื่อชิ้นส่วนและหน่วยวัด ถ้าไม่แน่ใจให้เว้นว่างไว้</p>
+          <div id="lsSmartRows"></div>
+        </section>
+        <div id="lsObservations"></div>
+        <details id="lsManual"><summary>Product details · กรอกข้อมูลเพิ่มเติม</summary><div id="lsManualRows"></div></details>
+      </dialog>
+      <dialog id="lsProposal">
+        <h2 id="lsProposalTitle">Review suggested changes</h2>
+        <div id="lsComparison" hidden></div>
+        <p>Only checked fields will replace your current text.</p>
+        <div id="lsSuggestions"></div>
+        <div class="ls-actions"><button class="primary-btn" id="lsAccept">Apply selected</button>
+          <button class="ghost-btn" id="lsCancel">Keep my copy</button></div>
+      </dialog>
+    </main>
   </div>
 
   <!-- TEAM PRESENTATION LIGHTBOX MODAL -->
@@ -637,6 +795,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
+  <script src="/static/listing.js?v=13"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

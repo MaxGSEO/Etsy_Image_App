@@ -91,6 +91,19 @@ def init_db() -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_images_created ON images(created_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_images_review ON images(flagged, review_status, rating)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_images_product ON images(product_id)")
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS listing_versions (
+                id TEXT NOT NULL, revision INTEGER NOT NULL, name TEXT NOT NULL,
+                body TEXT NOT NULL, saved_at TEXT NOT NULL,
+                PRIMARY KEY (id, revision)
+            );
+            CREATE TABLE IF NOT EXISTS listing_photos (
+                id TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL,
+                image_id TEXT REFERENCES images(id) ON UPDATE CASCADE ON DELETE SET NULL,
+                PRIMARY KEY (id, revision, position),
+                FOREIGN KEY (id, revision) REFERENCES listing_versions(id, revision)
+            );
+        """)
         conn.commit()
 
     sync_untracked_outputs()

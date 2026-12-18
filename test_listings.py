@@ -1,0 +1,902 @@
+"""Offline tests. Use a temporary database and no external accounts."""
+import gc
+import json
+import os
+import tempfile
+import unittest
+import uuid
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from fastapi.testclient import TestClient
+
+
+class ListingsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stack = ExitStack()
+        cls.addClassCleanup(cls.stack.close)
+        directory = cls.stack.enter_context(tempfile.TemporaryDirectory())
+        cls.stack.enter_context(patch.dict(os.environ, DATA_DIR=directory, APP_PASSWORD="", ERANK_ACCESS_TOKEN="", ERANK_VIA_CHATGPT="",
+                                          SESSION_SECRET="test-only", ERANK_REDIRECT_URI="http://testserver/api/listings/callback"))
+        import app
+        cls.app = app
+        cls.client = cls.stack.enter_context(TestClient(app.app))
+        cls.addClassCleanup(gc.collect)
+
+    def setUp(self):
+        self.path = "/api/listings/" + str(uuid.uuid4())
+        self.fields = dict(title="Teak Elephant Figurine", tags=["teak elephant", "wooden animal figure"],
+                           description="A teak elephant.")
+        self.data = dict(name="Teak elephant", facts="ไม้สัก", fields=self.fields)
+
+    def test_revisions_conflict_and_preserved_notes(self):
+        self.assertEqual(self.client.put(self.path, json=self.data).json()["revision"], 1)
+        self.assertEqual(self.client.put(self.path, json=self.data).status_code, 409)
+        row = next(d for d in self.client.get("/api/listings").json()["drafts"] if self.path.endswith(d["id"]))
+        self.assertEqual(row["source"], "Seller facts")
+        self.data["revision"] = 1
+        self.fields["tags"] = ["wooden elephant"]
+        self.assertEqual(self.client.put(self.path, json=self.data).json()["revision"], 2)
+        self.assertEqual(self.client.get(self.path).json()["fields"], self.fields)
+        old = self.client.get(self.path + "?revision=1").json()
+        self.assertEqual(old["facts"], "ไม้สัก")
+        self.assertEqual(len(old["fields"]["tags"]), 2)
+
+    def test_limits_and_blank_draft(self):
+        for invalid in [dict(title="x"*141), dict(tags=["x"*21]), dict(tags=["one", " ONE "]),
+                        dict(tags=[str(i) for i in range(14)]), dict(tags=["one,two"])]:
+            r = self.client.put(self.path, json={**self.data, "fields": {**self.fields, **invalid}})
+            self.assertEqual(r.status_code, 422)
+        self.assertEqual(self.client.put(self.path, json={**self.data, "fields": dict(title="", description="", tags=[])}).status_code, 200)
+
+    def test_photo_lifecycle_and_rollback(self):
+        self.data["photo_ids"] = ["missing"]
+        self.assertEqual(self.client.put(self.path, json=self.data).status_code, 409)
+        db = self.app.db
+        name = "sample.png"
+        db.Image.new("RGB", (20,20)).save(db.OUTPUTS_DIR / name)
+        with db.get_conn() as c:
+            c.execute("INSERT INTO images(id,root_id,created_at) VALUES(?,?,?)", (name,name,db._now_iso()))
+        self.data["photo_ids"] = [name]
+        self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
+        db.rename_image_record(name, "renamed")
+        self.assertEqual(self.client.get(self.path).json()["photo_ids"], ["renamed.png"])
+        db.delete_image_record("renamed.png")
+        self.assertEqual(self.client.get(self.path).json()["missing"], 1)
+
+    def test_dossier(self):
+        sample = dict(market="Etsy US", language="English", date="2026-12-18", copy=self.fields, evidence={
+            "product_facts":[{"Field":"Working product name","Status":"Teak elephant"}],
+            "keyword_candidates":[{"Exact phrase":"**teak elephant figurine**","Candidate source":"Related",
+            "Avg. searches/mo.":"Unknown","Avg. clicks/mo.":"< 20","eRank competition":"0","CTR":"Unknown","Decision":"Primary"}]})
+        out = self.client.post("/api/listings/import", json=sample).json()
+        self.assertEqual(out["fields"], self.fields)
+        self.assertEqual(out["evidence"]["keywords"][0]["searches"], "Unknown")
+        self.assertEqual(self.client.post("/api/listings/import", json={}).status_code, 422)
+
+    def test_generation_keeps_seller_facts_separate(self):
+        ai = Mock()
+        ai.interactions.create.return_value.output_text = json.dumps(dict(**self.fields, explanations=[], questions=[]))
+        req = dict(name="Empty display", contents="empty", current=self.fields, facts=self.data["facts"])
+        with patch.object(self.app, "get_genai_client", return_value=ai):
+            result = self.client.post("/api/listings/generate", json=req)
+            self.assertEqual(result.json()["tags"], self.fields["tags"])
+            prompt = ai.interactions.create.call_args.kwargs["input"]
+            self.assertEqual(len(prompt), 1)
+            self.assertIn(self.data["facts"], prompt[0]["text"])
+            ai.interactions.create.side_effect = Exception("private-provider-details")
+            result = self.client.post("/api/listings/generate", json=req)
+            self.assertEqual(result.status_code, 502)
+            self.assertNotIn("private-provider-details", result.text)
+
+    def test_access(self):
+        with patch.dict(os.environ, APP_PASSWORD="test"):
+            self.assertEqual(self.client.get("/api/listings").status_code, 401)
+        self.assertEqual(self.client.get("/api/listings", headers={"origin":"https://example.org"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/listings/research", json={"seed":"elephant"}).status_code, 409)
+        self.assertEqual(self.client.get("/api/listings/callback?state=invalid").status_code,400)
+
+    def test_oauth_pkce(self):
+        from urllib.parse import parse_qs,urlparse
+        import research
+        registration = Mock()
+        registration.json.return_value = {"client_id":"example"}
+        token = Mock()
+        token.json.return_value = {"access_token":"private-access", "refresh_token":"private-refresh"}
+        with patch.object(research, "TOKEN_PATH", research.db.DATA_DIR/"test.enc"), \
+             patch.object(research.httpx.AsyncClient, "post", new=AsyncMock(side_effect=[registration, token])) as post:
+            r = self.client.post("/api/listings/connect", headers={"origin":"http://testserver"}, follow_redirects=False)
+            query = parse_qs(urlparse(r.headers["location"]).query)
+            self.assertEqual(query["code_challenge_method"], ["S256"])
+            params = {"state":query["state"][0], "code":"example"}
+            done = self.client.get("/api/listings/callback", params=params, follow_redirects=False)
+            self.assertEqual(done.status_code,303)
+            self.assertIn("code_verifier", post.call_args.kwargs["data"])
+            self.assertNotIn(b"private", research.TOKEN_PATH.read_bytes())
+            self.assertEqual(self.client.get("/api/listings/callback", params=params).status_code,400)
+
+    def test_local_chatgpt_scope(self):
+        import asyncio
+        import research
+        with patch.dict(os.environ, ERANK_VIA_CHATGPT="1"):
+            self.assertFalse(self.client.get("/api/listings").json()["connect"])
+            self.assertEqual(self.client.post("/api/listings/research", json={"seed":"elephant"}).status_code, 403)
+            session = research.ChatGPTeRank(Mock())
+            session.thread = "test"
+            with self.assertRaises(ValueError):
+                asyncio.run(session.call_tool("set_current_shop", {}))
+            with patch.object(session, "_rpc", return_value={"content":[], "structuredContent":{"count":7}}) as rpc:
+                self.assertEqual(asyncio.run(research.call(session, "get_account_limits")), {"count":7})
+                self.assertEqual(rpc.call_args.args[1]["tool"], "erank.get_account_limits")
+
+    def test_autocomplete_keeps_seed_and_duplicate_provenance(self):
+        import asyncio
+        import research
+        res = Mock()
+        res.json.return_value = {"data":{"suggestions":[{"query":"teak elephant figurine"},{"query":"teak elephant"}]}}
+        with patch.dict(os.environ, SCRAPIER_API_KEY="test"), \
+             patch.object(research, "call", new=AsyncMock(side_effect=[{}, {}, {"listings":[]}, {"keywords":{}}])), \
+             patch.object(research.httpx.AsyncClient, "get", new=AsyncMock(return_value=res)) as get:
+            result = asyncio.run(research.collect(None, research.Search(seed="teak elephant figurine",
+                                 autocomplete=True, autocomplete_seed="teak elephant")))
+        self.assertEqual(get.call_args.kwargs["params"]["queries"], "teak elephant")
+        self.assertEqual(len(result.suggestions), 2)
+        self.assertEqual(len(result.keywords), 2)
+        self.assertEqual(result.keywords[1].source, "Scrapier autocomplete")
+
+    def test_tag_check_one_batch_and_no_scrapier(self):
+        import research
+        from contextlib import asynccontextmanager
+        @asynccontextmanager
+        async def connector():
+            yield None
+        results = {"keywords": [
+            {"keyword":"Teak Elephant", "avg_searches":{"value":"Unknown"}, "competition":{"value":184}},
+            {"keyword":"wooden animal", "status":"no_data"},
+            {"keyword":"teak statue", "restrictions":[{"status":"plan_limited"}], "competition":{"value":300}},
+        ]}
+        with patch.dict(os.environ, ERANK_VIA_CHATGPT="1"), patch.object(research.shutil, "which", return_value="codex"), \
+             patch.object(research, "chatgpt_session", connector), \
+             patch.object(research, "call", new=AsyncMock(side_effect=[{}, results])) as tool, \
+             TestClient(self.app.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000)) as local:
+            tags = ["Teak   Elephant", "teak elephant", "wooden animal", "teak statue", "wood carving"]
+            r = local.post("/api/listings/research", json={"tags":tags})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(tool.await_count, 2)
+            tool.assert_awaited_with(None, "get_bulk_keyword_stats", country="usa",
+                                     keywords=["teak elephant", *tags[2:]])
+            rows = r.json()
+            self.assertEqual([bool(t["checked_on"]) for t in rows], [True, True, False, False])
+            self.assertEqual(rows[0]["searches"], "Unknown")
+            self.assertIn("plan", rows[2]["reason"])
+            for invalid in [[], ["t"*21], ["bad,tag"], ["a"]*14]:
+                self.assertEqual(local.post("/api/listings/research", json={"tags":invalid}).status_code,422)
+
+    def test_second_batch_prioritizes_missing_tags_and_fills_only_spare_slots(self):
+        import asyncio
+        import research
+        for n in (0, 7, 13):
+            with self.subTest(n=n):
+                tags = [f"tag {i}" for i in range(n)]
+                alternatives = [f"option {i}" for i in range(20)]
+                if n:
+                    alternatives[-1] = " TAG   0 "
+                    alternatives.insert(0, alternatives.pop())
+                req = research.TagCheck(tags=tags, alternatives=alternatives)
+                with patch.object(research, "call", new=AsyncMock(side_effect=[{}, {"keywords":{}}])) as tool:
+                    rows = asyncio.run(research.collect(None,req))
+                self.assertEqual(tool.await_count, 2)
+                expected = tags + [f"option {i}" for i in range(20-n)]
+                tool.assert_awaited_with(None, "get_bulk_keyword_stats", keywords=expected, country="usa")
+                self.assertEqual([r.phrase for r in rows], expected)
+                self.assertEqual([r.source for r in rows], ["eRank tag check"]*n + ["eRank alternative"]*(20-n))
+                self.assertEqual(self.client.put("/api/listings/"+str(uuid.uuid4()), json={
+                    **self.data, "evidence":{"tag_checks":[r.model_dump() for r in rows]}}).status_code,200)
+
+    def test_ranked_alternatives_filtered_before_lookup(self):
+        import research
+        ai = Mock()
+        output = dict(**self.fields, questions=[], explanations=[], alternatives=[
+            "  Teak  Elephant ", "wood figure", "Wood   Figure", "over twenty characters here",
+            "verified", "bad,tag", "two\nlines", "", "elephant decor"])
+        ai.interactions.create.return_value.output_text = json.dumps(output)
+        req = dict(name="Elephant", current=self.fields, evidence={"source":"eRank",
+                    "keywords":[{"phrase":"verified", "checked_on":research.today()}]})
+        with patch.object(self.app, "get_genai_client", return_value=ai):
+            r = self.client.post("/api/listings/generate", json=req)
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.json()["alternatives"], ["wood figure","elephant decor"])
+            self.assertEqual(ai.interactions.create.call_count,1)
+
+    def test_cross_shop_alternatives_outrank_model_suggestions(self):
+        import listings
+        import research
+        common = ["leather journal", "leather notebook", "travel diary", "leather cover"]
+        evidence = research.Evidence(keywords=[
+            research.Keyword(phrase="leather notebook", source="Seller seed", checked_on=research.today()),
+            research.Keyword(phrase="leather journals", checked_on=research.today())],
+            offers=[research.Offer(listing_id=i, shop=shop, title="", price="", query="", tags=tags)
+                    for i, (shop,tags) in enumerate([
+                        ("A",common + ["leather album"]), ("a",["Leather album"]), ("B",common),
+                        ("Unknown",["leather album"])],1)])
+        ranked = listings.ranked_alternatives(evidence, ["leather cover"],
+                                             ["gift notebook", "leather journal", "leather journals"])
+        self.assertEqual(ranked, ["leather journal", "gift notebook"])
+
+    def test_only_returned_alternatives_can_replace_tags(self):
+        import research
+        ai = Mock()
+        current = [{"phrase":t,"checked_on":research.today()} for t in self.fields["tags"]]
+        more = [{"phrase":"gift idea", "source":"eRank alternative", "checked_on":research.today()},
+                {"phrase":"restricted", "source":"eRank alternative", "reason":"Plan limited"}]
+        req = dict(name="Elephant", current=self.fields, target="review", evidence={
+            "source":"eRank", "keywords":current, "tag_checks":more, "alternatives":["gift idea","unused"]})
+        with patch.object(self.app, "get_genai_client", return_value=ai):
+            for candidate, expected in [("gift idea",200), ("restricted",502), ("unused",502)]:
+                output = dict(**self.fields, questions=[], explanations=[], summary="Checked.",
+                              match="no photos", choices=[dict(phrase=candidate,intent="Recipient",family="Gift",reason="Fit",fit="Use")])
+                output["tags"]=[candidate]
+                ai.interactions.create.return_value.output_text = json.dumps(output)
+                r=self.client.post("/api/listings/generate",json=req)
+                self.assertEqual(r.status_code,expected)
+                args=ai.interactions.create.call_args.kwargs
+                self.assertNotIn('"unused"',args["input"][0]["text"])
+                self.assertIn('"allowed_tags": ["gift idea", "teak elephant", "wooden animal figure"]',args["input"][0]["text"])
+
+    def test_final_review_limits_tags_and_persists_before(self):
+        import research
+        first, second = self.fields["tags"]
+        evidence = {"source":"eRank","keywords":[{"phrase":first,"checked_on":research.today()}],
+                    "tag_checks":[{"phrase":second, "checked_on":research.today(),"searches":"< 20"}]}
+        req = dict(name="Elephant", current=self.fields, target="review",evidence=evidence)
+        ai = Mock()
+        final = dict(**self.fields, explanations=[], questions=[], summary="Material confirmed.",
+                     match="no photos", choices=[dict(phrase=first,intent="Material",family="Teak",reason="Fit",fit="Seller")])
+        with patch.object(self.app, "get_genai_client", return_value=ai):
+            writer = ai.interactions.create
+            writer.return_value.output_text = json.dumps(final)
+            result = self.client.post("/api/listings/generate", json=req)
+            self.assertEqual(result.status_code, 200)
+            args = writer.call_args.kwargs
+            self.assertIn('"allowed_tags": ["teak elephant", "wooden animal figure"]',args["input"][0]["text"])
+            self.assertIn('"< 20"', args["input"][0]["text"])
+            draft = dict(**self.data,evidence=evidence,accepted_review=dict(before=self.fields,summary=final["summary"],
+                                                                           choices=final["choices"],photo_count=0))
+            self.assertEqual(self.client.put(self.path,json=draft).status_code,200)
+            saved = self.client.get(self.path).json()
+            self.assertEqual(saved["accepted_review"]["pipeline"], "default")
+            self.assertEqual(saved["accepted_review"]["before"], self.fields)
+            self.assertEqual(saved["accepted_review"]["choices"], [
+                dict(final["choices"][0], decision=None, confidence=None, opportunity=None)])
+            self.assertEqual(saved["accepted_review"]["summary"], final["summary"])
+            self.assertEqual(saved["accepted_review"]["photo_count"], 0)
+            ai.decisions.create.assert_not_called()
+            self.assertEqual(saved["evidence"]["tag_checks"][0]["searches"],"< 20")
+            final["tags"] = ["unchecked tag"]
+            final["choices"][0]["phrase"] = "unchecked tag"
+            writer.return_value.output_text = json.dumps(final)
+            self.assertEqual(self.client.post("/api/listings/generate", json=req).status_code,502)
+            evidence["tag_checks"][0]["checked_on"]="2020-01-01"
+            self.assertEqual(self.client.post("/api/listings/generate", json=req).status_code,409)
+            self.assertEqual(writer.call_count,2)
+
+    def test_sheet_review_and_thai_sources(self):
+        import listings
+        facts = "Teak figurine"
+        rows = [dict(field="Color",value="สีน้ำตาลเข้ม",status="confirmed"),
+                dict(field="Pose",value="unreviewed pose"),
+                dict(field="Pattern",value="rejected pattern",status="excluded")]
+        req = dict(name="Sample",facts=facts,target="modules",current=self.fields,fact_sheet=rows)
+        sections = [dict(section="Opening",text="A teak figurine.",sources=[facts]),
+                    dict(section="Details",text="Dark brown",sources=["Color: สีน้ำตาลเข้ม"])]
+        ai = Mock()
+        ai.interactions.create.return_value.output_text=json.dumps(dict(sections=sections,questions=[]))
+        with patch.object(self.app,"get_genai_client",return_value=ai):
+            result = self.client.post("/api/listings/generate",json=req)
+            self.assertEqual(result.status_code,200,result.text)
+            prompt = ai.interactions.create.call_args.kwargs["input"][0]["text"]
+            self.assertIn("สีน้ำตาลเข้ม",prompt)
+            self.assertNotIn("unreviewed pose",prompt)
+            self.assertNotIn("rejected pattern",prompt)
+            draft = dict(name="Sample",facts=facts,fact_sheet=rows,description_sections=sections,
+                         fields={**self.fields,"description":"A teak figurine.\n\nDetails\nDark brown"})
+            self.assertEqual(self.client.put(self.path,json=draft).status_code,200)
+            saved=self.client.get(self.path).json()
+            self.assertEqual(saved["fact_sheet"][1]["status"],"pending")
+            self.assertEqual(saved["fact_sheet"][0]["value"],"สีน้ำตาลเข้ม")
+            rows[0]["status"]="excluded"
+            self.assertEqual(self.client.post("/api/listings/generate",json=req).status_code,409)
+            self.assertEqual(self.client.put(self.path,json=draft).status_code,422)
+            self.assertEqual(listings.Product(name="Old draft",facts=facts).confirmed_facts(),facts)
+
+    def test_photo_sheet_rejects_conflict_and_generated_views(self):
+        from PIL import Image
+        import db
+        Image.new("RGB",(10,10)).save(db.OUTPUTS_DIR / "sheet.png")
+        req=dict(name="Sample",target="factsheet",use_photos=True,current=self.fields,
+                 photo_ids=["sheet.png"],evidence={"warnings":["OLD_COPY"]})
+        obs=dict(field="Color",photo=1,english="Dark brown body",thai="ลำตัวสีน้ำตาลเข้ม")
+        ai=Mock()
+        with patch.object(self.app,"get_genai_client",return_value=ai), patch.object(db,"get_image_record") as record:
+            record.return_value={"operation":"edit"}
+            self.assertEqual(self.client.post("/api/listings/generate",json=req).status_code,409)
+            ai.interactions.create.assert_not_called()
+            record.return_value={"operation":"upload"}
+            ai.interactions.create.return_value.output_text=json.dumps(dict(match="consistent",
+                observations=[obs,obs,dict(obs,field="Details",photo=2),dict(obs,field="Texture",english="hand carved")]))
+            result=self.client.post("/api/listings/generate",json=req)
+            self.assertEqual(result.json()["observations"],[obs])
+            prompt=ai.interactions.create.call_args.kwargs["input"][-1]["text"]
+            self.assertNotIn("OLD_COPY",prompt)
+            question=dict(field="Material", thai="ขาตั้งทำจากอะไร")
+            req["fact_sheet"]=[dict(field="Contents",value="PRIVATE_SKIP",status="excluded")]
+            ai.interactions.create.return_value.output_text=json.dumps(dict(match="consistent",
+                observations=[], prompts=[question,question,dict(question,field="Contents"),
+                                          dict(field="Use",thai="English only")]))
+            smart=self.client.post("/api/listings/generate",json=req)
+            self.assertEqual(smart.json()["prompts"],[question])
+            self.assertNotIn("PRIVATE_SKIP", ai.interactions.create.call_args.kwargs["input"][-1]["text"])
+            self.assertNotIn(self.fields["title"],prompt)
+            ai.interactions.create.return_value.output_text=json.dumps(dict(match="conflict",observations=[]))
+            self.assertEqual(self.client.post("/api/listings/generate",json=req).status_code,409)
+
+    def test_modular_description_only_sends_confirmed_lines(self):
+        ai = Mock()
+        facts = ["Stoneware mug", "Capacity 300 ml", "Hand wash only", "Ships in 4 days"]
+        req = dict(name="Private working name", facts="\n".join(facts), target="modules",
+                   current=self.fields, photo_ids=["missing.png"], use_photos=True,
+                   evidence={"keywords":[{"phrase":"competitor term"}]})
+        parts = [dict(section=name,text=text,sources=[text]) for name,text in
+                 zip(["Opening","Details","Care","Shipping"],facts)]
+        with patch.object(self.app,"get_genai_client",return_value=ai):
+            ai.interactions.create.return_value.output_text = json.dumps(
+                dict(sections=parts[::-1],questions=["What ships?"]))
+            out = self.client.post("/api/listings/generate",json=req)
+            self.assertEqual(out.status_code,200,out.text)
+            self.assertEqual(out.json()["sections"],parts)
+            blocks = ai.interactions.create.call_args.kwargs["input"]
+            self.assertEqual(len(blocks),1)
+            self.assertTrue(blocks[0]["text"].endswith(json.dumps({"facts":facts})))
+            for term in ("Private working name","competitor term","Teak Elephant Figurine"):
+                self.assertNotIn(term,blocks[0]["text"])
+            ai.decisions.create.assert_not_called()
+        draft = dict(name="Mug",facts=req["facts"],description_sections=parts[:3],
+                     fields=dict(title="Mug",tags=[],description="Stoneware mug\n\nDetails\nCapacity 300 ml\n\nCare\nHand wash only"))
+        self.assertEqual(self.client.put(self.path,json=draft).status_code,200)
+        self.assertEqual(self.client.get(self.path).json()["description_sections"], parts[:3])
+        draft["facts"]="Stoneware mug"
+        self.assertEqual(self.client.put(self.path,json=draft).status_code,422)
+
+    def test_modular_description_fails_closed(self):
+        ai = Mock()
+        req = dict(name="Mug",facts="",current=self.fields,target="modules")
+        with patch.object(self.app,"get_genai_client",return_value=ai):
+            def check():
+                self.assertEqual(self.client.post("/api/listings/generate",json=req).status_code,409)
+            check()
+            ai.interactions.create.assert_not_called()
+            req["facts"]="Stoneware mug\nShipping pending"
+            opening = dict(section="Opening",sources=["Stoneware mug"],text="A stoneware mug.")
+            for sections in ([],[opening,opening],[dict(opening,sources=["Clay mug"])],
+                    [dict(opening,text="A 500 ml mug.")],[dict(opening,text="A handmade mug.")],
+                    [opening,dict(section="Shipping",sources=["Shipping pending"],text="Free shipping.")]):
+                ai.interactions.create.return_value.output_text=json.dumps(dict(sections=sections,questions=[]))
+                check()
+
+    def test_editorial_priority_and_evidence(self):
+        import research
+        tags = [f"figure {i}" for i in range(13)]
+        facts = "Teak figurine"
+        pose = "ก้าวขาหน้าข้างหนึ่งไปข้างหน้า"
+        choices = [dict(phrase=t, family=t, intent="Product", fit="Seller",
+                        reason="OLD_PHOTO_REASON", decision="Core") for t in tags]
+        prior = dict(self.fields,tags=tags)
+        req = dict(name="Draft", target="editorial", pipeline="hydrogen", facts=facts,
+                   current=prior, photo_ids=["missing.png"],
+                   fact_sheet=[dict(field="Pose",value=pose,status="confirmed"),
+                               dict(field="Shape",value="EXCLUDED_DETAIL",status="excluded"),
+                               dict(field="Color",value="PENDING_DETAIL")],
+                   accepted_review=dict(before=prior,summary="Earlier",choices=choices),
+                   evidence=dict(source="eRank",keywords=[
+                       dict(phrase=t,checked_on=research.today()) for t in tags]))
+        ai=Mock()
+        opening=dict(section="Opening",text="This teak figurine steps forward.",sources=[facts,"Pose: "+pose])
+        out=dict(title="Teak Figurine",title_sources=[facts],tags=tags,questions=[],
+                 summary="Revised",sections=[opening])
+        ai.decisions.create.return_value.answers={k:SimpleNamespace(choice="yes")
+            for k in ["title","section0"]+[f"tag{i}" for i in range(13)]}
+        with patch.object(self.app,"get_genai_client",return_value=ai):
+            def generate(**changes):
+                ai.interactions.create.return_value.output_text=json.dumps({**out,**changes})
+                return self.client.post("/api/listings/generate",json=req)
+            result=generate()
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.json()["description"],opening["text"])
+            blocks=ai.interactions.create.call_args.kwargs["input"]
+            self.assertEqual(len(blocks),1)
+            self.assertIn(pose,blocks[0]["text"])
+            for term in ("OLD_PHOTO_REASON","EXCLUDED_DETAIL","PENDING_DETAIL"):
+                self.assertNotIn(term,blocks[0]["text"])
+            self.assertEqual(len(ai.decisions.create.call_args.kwargs["questions"]),15)
+            self.assertEqual(generate(title_sources=["not approved"]).status_code,409)
+            self.assertEqual(generate(sections=[dict(opening,text="The left leg moves.")]).status_code,409)
+            self.assertEqual(generate(tags=tags[:-1]+["unknown"]).status_code,409)
+            self.assertEqual(generate(tags=tags[:-1]+[tags[0]]).status_code,409)
+            ai.decisions.create.return_value.answers["tag0"].choice="no"
+            self.assertEqual(generate().status_code,409)
+            del ai.decisions.create.return_value.answers["tag0"]
+            self.assertEqual(generate().status_code,502)
+            req["accepted_review"]["choices"][0]["decision"]="Skip"
+            self.assertEqual(generate().status_code,409)
+
+    def test_hosted_repair_requires_verified_second_pass(self):
+        ai = Mock()
+        facts = "Teak elephant figurine"
+        request = dict(name="Elephant", facts=facts, current=self.fields, target="editorial",
+                       seller_prompts=[dict(field="Material",thai="PRIVATE_QUESTION")])
+        out = dict(title=facts, title_sources=[facts], tags=[f"elephant {i}" for i in range(13)],
+                   sections=[dict(section="Opening", text=facts, sources=[facts])], summary="Edited", questions=[])
+        ai.interactions.create.return_value.output_text=json.dumps(out)
+        yes = {k:SimpleNamespace(choice="yes") for k in ["title","section0"]+[f"tag{i}" for i in range(13)]}
+        bad=SimpleNamespace(answers=dict(yes,title=SimpleNamespace(choice="no")))
+        ai.decisions.create.side_effect=[bad,SimpleNamespace(answers=yes),bad,bad,RuntimeError()]
+        with patch.object(self.app,"get_genai_client",return_value=ai):
+            def run():
+                return self.client.post("/api/listings/generate",json=request)
+            self.assertTrue(run().json()["corrected"])
+            text=ai.interactions.create.call_args.kwargs["input"][-1]["text"]
+            self.assertIn("repair",text)
+            self.assertNotIn("PRIVATE_QUESTION",text)
+            self.assertEqual(run().status_code,409)
+            self.assertEqual(run().status_code,502)
+            self.assertEqual(ai.interactions.create.call_count,5)
+            self.assertEqual(ai.decisions.create.call_count,5)
+
+    def test_editor_preserves_tags_and_limits_context(self):
+        ai = Mock()
+        req = dict(name="Teak elephant", facts="Teak elephant figurine", pipeline="hydrogen",
+                   current=self.fields, evidence={"keywords":[
+                       {"phrase":"teak elephant figurine","source":"Seller seed"},
+                       {"phrase":"competitor phrase","source":"Competitor tag"}]})
+        response = dict(title="Teak Elephant",description="An elephant figurine in teak.",
+                        tags=["unrequested"],questions=["What ships?"])
+        with patch.object(self.app, "get_genai_client", return_value=ai):
+            writer = ai.interactions.create
+            writer.return_value.output_text = json.dumps(response)
+            for target in ("copy","title","description"):
+                result = self.client.post("/api/listings/generate",json=dict(req,target=target))
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(result.json()["tags"],self.fields["tags"])
+                args = writer.call_args.kwargs
+                prompt = args["input"][-1]["text"]
+                self.assertIn("first 160 characters", prompt)
+                self.assertIn('"seed": "teak elephant figurine"',prompt)
+                self.assertNotIn("competitor phrase",prompt)
+                self.assertNotIn(self.fields["tags"][1],prompt)
+                expected = {"title","description"} if target=="copy" else {target}
+                self.assertEqual(set(args["response_format"]["schema"]["properties"]),expected | {"questions"})
+                for k in ("title","description"):
+                    self.assertEqual(result.json()[k],response[k] if k in expected else self.fields[k])
+            ai.decisions.create.assert_not_called()
+            writer.return_value.output_text = json.dumps(dict(response,description="Hand-carved and vintage."))
+            self.assertEqual(self.client.post("/api/listings/generate",json=dict(req,target="copy")).status_code,409)
+
+    def test_hydrogen_tag_selection(self):
+        import research
+        tags = ["wood elephant", "elephant statue", "carved elephant", "teak elephant", "elephant figure"]
+        req = dict(name="Elephant", target="review", pipeline="hydrogen",
+                   current={**self.fields, "tags":tags}, evidence={"keywords":[
+                       {"phrase":t,"checked_on":research.today()} for t in tags]})
+        ai = Mock()
+        ai.interactions.create.return_value.output_text = json.dumps(dict(
+            title="Elephant", description="Elephant", questions=[], summary="Reviewed", match="no photos",
+            choices=[dict(phrase=t, intent="Product", family=t, reason="Test", fit="Seller") for t in tags]))
+        answers = {f"tag{i}":SimpleNamespace(choice=x, confidence=.8)
+                   for i,x in enumerate(["Broad","Skip","Core","Detail","Core"])}
+        ai.decisions.create.return_value.answers = answers
+        with patch.object(self.app, "get_genai_client", return_value=ai):
+            result = self.client.post("/api/listings/generate", json=req)
+            self.assertEqual(result.json()["tags"], [tags[3], tags[4], tags[0]])
+            self.assertIsNone(result.json()["portfolio"])
+            self.assertEqual(ai.decisions.create.call_count, 1)
+            self.assertEqual(ai.interactions.create.call_args.kwargs["model"], "gemini-4-hydrogen")
+            self.assertEqual(ai.decisions.create.call_args.kwargs["model"], "gemini-decision-2")
+            answers.pop("tag0")
+            self.assertEqual(self.client.post("/api/listings/generate", json=req).status_code, 502)
+
+    def test_commercial_opportunity(self):
+        import listings, research
+        c = listings.IntentChoice(phrase="wood animal",intent="Product",family="Animal",
+                                  reason="Test",fit="Seller",decision="Core")
+        row = research.Keyword(phrase=c.phrase, searches="100", clicks="70", ctr="70%", competition="1,000")
+        score = listings.commercial_opportunity
+        for name, value in [("searches","< 20"), ("clicks","< 20"), ("ctr","< 20%"),
+                            ("competition","900,000")]:
+            self.assertGreater(score(c,row),score(c,row.model_copy(update={name:value})))
+        self.assertGreater(score(c,row),score(c.model_copy(update={"fit":"Use"}),row))
+        self.assertIsNone(score(c,research.Keyword(phrase=c.phrase,competition="1")))
+        self.assertIsNone(score(c.model_copy(update={"decision":"Skip"}),row))
+        self.assertIsNone(score(c.model_copy(update={"fit":"Uncertain"}),row))
+        self.assertEqual(score(c,row.model_copy(update={"ctr":"147%"})),
+                         score(c,row.model_copy(update={"ctr":"100%"})))
+        self.assertLessEqual(score(c,row),100)
+
+    def test_commercial_set_replaces_weak_competitive_tag(self):
+        import listings, research
+        choices = [listings.IntentChoice(phrase=f"object {i}", intent="Product", family=str(i),
+                   reason="Test", fit="Seller", decision="Core") for i in range(14)]
+        rows = {c.phrase:research.Keyword(phrase=c.phrase,searches="100",clicks="50",ctr="50%",
+                competition="10,000") for c in choices}
+        rows["object 12"].competition = "1,000,000"
+        for c in choices:
+            c.opportunity = listings.commercial_opportunity(c, rows[c.phrase])
+        self.assertIn("object 12",listings.select_intents(choices,set(rows)))
+        best = listings.select_intents(choices,set(rows),rows,"Commercial")
+        self.assertEqual(len(best),13)
+        self.assertNotIn("object 12",best)
+        self.assertIn("object 13",best)
+
+    def test_portfolio_rotation_and_validation(self):
+        import listings, research
+        tags = [f"animal {i}" for i in range(16)]
+        rows = {t:research.Keyword(phrase=t, source="eRank",
+                    searches="53" if i >= 13 else "Unknown") for i,t in enumerate(tags)}
+        choices = [listings.IntentChoice(phrase=t, intent="Recipient" if i == 1 else "Product",
+                     family=t, reason="Test", fit="Seller", decision="Core") for i,t in enumerate(tags)]
+        choices[-1].fit = "Reject"
+        allowed = set(tags[:-2]) | {tags[-1]}
+        original = listings.select_intents(choices, allowed)
+        req = listings.WriteRequest(name="Animal", current=self.fields)
+        proposal = SimpleNamespace(choices=choices, tags=original)
+        ai = Mock()
+        def decide(**kw):
+            answers = {}
+            for task,question in kw["questions"].items():
+                opts = question["criteria"]
+                self.assertEqual(len(opts),2)
+                for value in opts.values():
+                    terms = json.loads(value)
+                    self.assertEqual(len(set(terms)),13)
+                    self.assertTrue(set(terms) <= set(tags[:14]))
+                    self.assertIn(tags[1],terms)
+                best = next(k for k,v in opts.items() if tags[13] in json.loads(v))
+                answers[task] = SimpleNamespace(choice=best,
+                    probabilities={k:.9 if k == best else .1 for k in opts})
+            return SimpleNamespace(answers=answers)
+        ai.decisions.create.side_effect = decide
+        listings.review_portfolio(ai, req, [], proposal, rows, allowed)
+        self.assertIn(tags[13], proposal.tags)
+        self.assertEqual(proposal.portfolio.sets["Original"], original)
+        self.assertAlmostEqual(proposal.portfolio.scores["Overall"]["Balanced"], .9)
+        self.assertEqual(proposal.portfolio.votes, ["Balanced"]*2)
+        ai.decisions.create.side_effect = None
+        ai.decisions.create.return_value.answers = {}
+        proposal.tags = original
+        with self.assertRaises(listings.HTTPException) as err:
+            listings.review_portfolio(ai, req, [], proposal, rows, allowed)
+        self.assertEqual(err.exception.status_code,502)
+        self.assertEqual(proposal.tags, original)
+        ai.reset_mock()
+        listings.review_portfolio(ai, req, [], proposal, rows, set(original))
+        ai.decisions.create.assert_not_called()
+
+    def test_product_fit_filters_before_selection(self):
+        import listings, research
+        for intent in ("Theme", "Style", "Occasion"):
+            item = listings.IntentChoice(phrase="garden decor", intent=intent, family="Garden",
+                                         reason="Possible use", fit="Use")
+            listings.check_fit(item, "decor", 3)
+            self.assertEqual(item.fit, "Uncertain")
+        from PIL import Image
+        tags = ["wood elephant","trunk down elephant","carved elephant","elephant art","vintage elephant"]
+        choices = [dict(phrase=t,fit=fit,intent="Product",family=t,reason="Check") for t,fit in
+                   zip(tags,["Seller","Photo","Photo","Reject","Uncertain"])]
+        req = listings.WriteRequest(name="Elephant", facts="wood elephant",target="review",
+            current={**self.fields,"tags":tags},evidence={"keywords":[
+                {"phrase":t,"checked_on":research.today()} for t in tags]})
+        ai = Mock()
+        result = dict(title="Wood elephant",description="Wood elephant",summary="Fit",questions=[],
+                      choices=choices,match="no photos")
+        writer=ai.interactions.create
+        writer.return_value.output_text=json.dumps(result)
+        self.assertEqual(listings.write_copy(req,ai).tags,tags[:1])
+        req.use_photos=True
+        req.photo_ids=["original.png"]
+        Image.new("RGB",(20,20)).save(self.app.db.OUTPUTS_DIR / "original.png")
+        with patch.object(self.app.db,"get_image_record",return_value={"operation":"upload"}) as record:
+            result["match"]="consistent"
+            writer.return_value.output_text=json.dumps(result)
+            answer=listings.write_copy(req,ai)
+            self.assertEqual(answer.tags,tags[:2])
+            self.assertEqual(answer.photo_count,1)
+            self.assertEqual(writer.call_args.kwargs["input"][0]["type"],"image")
+            req.facts="carved elephant made of wood"
+            self.assertEqual(listings.write_copy(req,ai).tags,tags[:3])
+            result["match"]="conflict"
+            writer.return_value.output_text=json.dumps(result)
+            with self.assertRaises(listings.HTTPException):
+                listings.write_copy(req,ai)
+            record.return_value={"operation":"generate"}
+            with self.assertRaises(listings.HTTPException):
+                listings.write_copy(req,ai)
+            self.assertEqual(writer.call_count,4)
+
+    def test_intent_selection(self):
+        import listings
+        def term(phrase, family, intent="Product"):
+            return listings.IntentChoice(phrase=phrase, family=family, intent=intent, reason="Fit",fit="Seller")
+        terms=[term("wooden figure","Figure"),term("wood figurine","Alternate"),
+               term("pottery","Ceramics"),term("collectable item","Collector","Collection"),
+               term("item for fans","Collector","Recipient"),term("missing","Other","Style")]
+        terms.insert(0,term("wood","Broad","Subject"))
+        allowed={t.phrase for t in terms[:-1]}
+        self.assertEqual(listings.select_intents(terms,allowed),["wooden figure","collectable item","pottery"])
+        pool=[term("item "+str(i),str(i)) for i in range(18)]+[term("gift","Gift","Recipient")]
+        picks=listings.select_intents(pool,{t.phrase for t in pool})
+        self.assertEqual(len(picks),13)
+        self.assertEqual(picks[1],"gift")
+
+    def test_discovery_uses_originals_and_no_prior_copy(self):
+        from PIL import Image
+        db = self.app.db
+        Image.new("RGB",(10,10)).save(db.OUTPUTS_DIR / "discovery.png")
+        req = dict(name="Elephant",facts="Teak",target="discovery",seed="elephant",use_photos=True,
+                   photo_ids=["discovery.png"],evidence={"warnings":["OLD_COPY"]})
+        ai = Mock()
+        def idea(t,n=1):
+            return dict(phrase=t,photo=n,detail="Seen",basis="Photo" if n else "Seller")
+        data=dict(match="consistent",ideas=[idea("Brown elephant"),idea("brown  elephant"),
+                  idea("teak elephant",0),idea("carved elephant"),idea("wrong view",3),idea("Elephant")])
+        with patch.object(self.app,"get_genai_client",return_value=ai), \
+             patch.object(db,"get_image_record",return_value={"operation":"upload"}) as record:
+            writer=ai.interactions.create
+            writer.return_value.output_text=json.dumps(data)
+            def run():
+                return self.client.post("/api/listings/generate",json=req)
+            self.assertEqual([i["phrase"] for i in run().json()["ideas"]],["brown elephant","teak elephant"])
+            self.assertNotIn("OLD_COPY",writer.call_args.kwargs["input"][-1]["text"])
+            self.assertEqual(writer.call_args.kwargs["input"][0]["type"],"image")
+            data["match"]="conflict"
+            writer.return_value.output_text=json.dumps(data)
+            self.assertEqual(run().status_code,409)
+            record.return_value={"operation":"generate"}
+            self.assertEqual(run().status_code,409)
+            req["photo_ids"]=[]
+            self.assertEqual(run().status_code,409)
+            req["use_photos"]=False
+            self.assertEqual(run().status_code,422)
+            self.assertEqual(writer.call_count,2)
+
+    def test_discovery_terms_take_priority_without_extra_queries(self):
+        import asyncio, research
+        ideas=[dict(phrase=f"item {n}",basis="Photo",photo=1,detail="Shape") for n in range(8)]
+        req=research.Search(seed="item",ideas=ideas)
+        related=[dict(keyword=f"item {n}") for n in range(7,19)]
+        with patch.object(research,"call",new=AsyncMock(side_effect=[
+                {},{"keywords":related},{"listings":[]},{"keywords":{}}])) as tool:
+            ev=asyncio.run(research.collect(None,req))
+        self.assertEqual(tool.await_count,4)
+        self.assertEqual(tool.call_args.kwargs["keywords"],["item"]+[f"item {n}" for n in range(19)])
+        self.assertEqual(ev.keywords[1].intent,"Photo 1 · Shape")
+        self.assertEqual(ev.ideas,req.ideas)
+
+    def test_adaptive_expansion(self):
+        import asyncio, research
+        tags = [f"elephant {i}" for i in range(13)]
+        ev = research.Evidence(source="eRank",keywords=[
+            research.Keyword(phrase="teak elephant",source="Seller seed"),
+            *[research.Keyword(phrase=t,checked_on=research.today(),
+                searches="< 20" if i < 6 else "Unknown") for i,t in enumerate(tags)]],
+            alternatives=["elephant 1","elephant gift","gift for collector"])
+        req = research.AdaptiveSearch(tags=tags,evidence=ev)
+        with patch.object(research,"call",new=AsyncMock(side_effect=[
+                {}, {"keywords":[{"keyword":"elephant lamp"},{"keyword":"Elephant Gift"}]},
+                {"keywords":{"elephant gift":{"avg_searches":"42"}}}])) as rpc:
+            result=asyncio.run(research.collect(None,req))
+            self.assertEqual(result.seed,"elephant")
+            self.assertEqual(result.measured,6)
+            self.assertEqual(rpc.call_count,3)
+            self.assertEqual(rpc.call_args_list[1].kwargs["keyword"],"elephant")
+            self.assertEqual(result.rows[0].searches,"42")
+            self.assertNotIn("elephant lamp",[r.phrase for r in result.rows])
+            self.assertEqual(sum(r.phrase=="elephant gift" for r in result.rows),1)
+            ev.adaptive=result
+            self.assertEqual(asyncio.run(research.collect(None,req)),result)
+            self.assertIn("elephant gift",ev.measurements())
+            ev.adaptive=None
+            ev.keywords[-1].searches="1,234"
+            self.assertEqual(research.adaptive_plan(req).demand_count, 1)
+            ev.keywords[1].searches="20"
+            ev.keywords[2].searches="30"
+            self.assertIsNone(asyncio.run(research.collect(None,req)))
+            ev.keywords[-1].checked_on=""
+            with self.assertRaises(research.HTTPException):
+                asyncio.run(research.collect(None,req))
+            self.assertEqual(rpc.call_count,3)
+
+    def test_keyword_v2_prioritizes_verified_matches(self):
+        import research, asyncio
+        tags = ["elephant figurine", "brown figurine"] + [f"elephant {i}" for i in range(11)]
+        ev = research.Evidence(source="eRank", keywords=[
+            research.Keyword(phrase="wood elephant figurine",source="Seller seed"),
+            *[research.Keyword(phrase=t,checked_on=research.today(),searches="< 20") for t in tags]])
+        req = research.AdaptiveSearch(tags=tags,evidence=ev)
+        with patch.object(research,"call",new=AsyncMock(side_effect=[
+                {}, {"keywords":[{"keyword":"elephant gift"},{"keyword":"elephant lamp","avg_searches":9000}]},
+                {"keywords":[{"keyword":"brown figurines","avg_searches":{"value":"51"}},
+                             {"keyword":"elephant gift"}]},
+                {"keywords":{"brown figurines":{"avg_searches":"< 20"}}}])) as rpc:
+            result=asyncio.run(research.collect(None,req))
+            self.assertEqual((result.seed,result.secondary,result.demand_count),("elephant","figurine",0))
+            self.assertEqual(rpc.call_args_list[-1].kwargs["keywords"],["brown figurines","elephant gift"])
+            self.assertEqual(result.rows[0].searches,"< 20")
+            self.assertFalse(result.rows[1].checked_on)
+
+    def test_demand_preserves_fit_and_families(self):
+        import listings, research
+        terms = ["generic gift","wood animal","animal statue","metal statue"]
+        rows = {t:research.Keyword(phrase=t,searches=v) for t,v in zip(terms,["9000","Unknown","40","100"])}
+        choices = [listings.IntentChoice(phrase=t,intent="Product",family="object",reason="test",
+                   fit="Reject" if i==3 else "Seller",decision="Broad" if not i else "Core")
+                   for i,t in enumerate(terms)]
+        self.assertEqual(listings.select_intents(choices,set(terms),rows,"Demand"),["animal statue"])
+
+    def test_matching_shops_and_title_conflicts(self):
+        import research
+        ideas = [research.SearchIdea(phrase="nine ganesha figures", cluster="Subject",
+                    basis="Seller", photo=0, detail="Confirmed display")]
+        for seed,title in [("framed ganesha display","Blue Ganesha Canvas on Frame"),
+                           ("framed ganesha display","Krishna figurine frame"),
+                           ("framed ganesha display","Ganesha photo frame"),
+                           ("gong with stand","Steel shooting targets with gong"),
+                           ("standing ganesha statue","Standing Ganesha statue STL"),
+                           ("temple bell","Temple stand")]:
+            self.assertTrue(research.offer_exclusion(seed,title,ideas), title)
+        self.assertFalse(research.offer_exclusion("framed ganesha display","Ganesha Shadow Box",ideas))
+        self.assertFalse(research.offer_exclusion("temple bell","Chinese temple bells on a stand",[]))
+        offers=[research.Offer(listing_id=i, title="bell",shop=name,price="",query="",
+                tags=["Temple bell","temple  bell"],exclusion="Different product" if name=="C" else "")
+                for i,name in enumerate(["A","a","B","C","Unknown"],1)]
+        self.assertEqual(research.Evidence(offers=offers).model_dump()["shop_counts"],{"temple bell":2})
+
+    def test_clusters_share_one_bounded_check(self):
+        import research, asyncio
+        groups = {"Product":"bell stand","Subject":"elephant bell","Detail":"brown bell"}
+        ideas = [research.SearchIdea(phrase=t,cluster=c,basis="Seller",photo=0,detail="Test")
+                 for c,t in groups.items()]
+        ev = research.Evidence(ideas=ideas, offers=[research.Offer(listing_id=1,title="Digital",
+            exclusion="STL",shop="C",tags=["bell gift"],query="",price="")])
+        tags=[f"bell {n}" for n in range(13)]
+        ev.alternatives=[f"bell {n}" for n in range(13,23)]
+        req=research.AdaptiveSearch(tags=tags,evidence=ev)
+        plan=research.AdaptiveResult(seed="bell",secondary="temple",measured=0,date=research.today())
+        with patch.object(research,"call",new=AsyncMock(side_effect=[
+                {"keywords":[{"keyword":f"bell {i}","avg_searches":1000} for i in range(23)]},
+                {"keywords":[{"keyword":"brown bell"}]},
+                {"keywords":[{"keyword":"bell stand"}]},
+                {"keywords":[{"keyword":"elephant bell"}]}, {"keywords":{}}])) as rpc:
+            result=asyncio.run(research.expand_keywords(None,req,plan))
+            self.assertEqual(rpc.await_count,5)
+            self.assertEqual(result.clusters,{"Product":"bell stand","Subject":"elephant bell"})
+            self.assertEqual(len(result.rows),20)
+            self.assertTrue(set(groups) <= {r.intent for r in result.rows})
+            self.assertNotIn("bell gift",rpc.call_args.kwargs["keywords"])
+
+    def test_competitor_screen_precedes_detail_selection(self):
+        import research, asyncio
+        items=[dict(listing_id=i,rank=i,shop_name=str(i),title="Gong with stand" if i>1 else "Gong target")
+               for i in range(1,7)]
+        with patch.object(research,"call",new=AsyncMock(side_effect=[
+                {},{"keywords":[{"keyword":f"other {i}"} for i in range(12)]},{"listings":items},
+                *[{"tags":["Gong decor"]} for i in range(5)],{"keywords":{}}])) as rpc:
+            ev=asyncio.run(research.collect(None,research.Search(seed="gong with stand")))
+            self.assertEqual([o.listing_id for o in ev.offers],[2,3,4,5,6])
+            self.assertEqual(ev.shop_counts["gong decor"],5)
+            self.assertEqual(ev.keywords[1].phrase,"gong decor")
+
+    def test_research_route_carries_only_checked_terms_without_extra_live_requests(self):
+        import research
+        from contextlib import asynccontextmanager
+        @asynccontextmanager
+        async def connector():
+            yield None
+        tags = [f"figure {n}" for n in range(13)]
+        payload = dict(seed="new query", previous_tags=tags, previous=dict(
+            source="eRank",keywords=[dict(phrase=t,checked_on=research.today()) for t in tags]))
+        with (patch.dict(os.environ, ERANK_VIA_CHATGPT="1"),
+              patch.object(research.shutil, "which", return_value="codex"),
+              patch.object(research, "chatgpt_session", connector),
+              patch.object(research, "call", new=AsyncMock(side_effect=[
+                  {}, {}, {"listings":[]}, {"keywords":{}}])) as calls,
+              TestClient(self.app.app, base_url="http://127.0.0.1", client=("127.0.0.1",5000)) as local):
+            result = local.post("/api/listings/research", json=payload)
+            self.assertEqual(result.status_code,200)
+            self.assertEqual(result.json()["previous_sets"],[tags])
+            self.assertEqual([r["phrase"] for r in result.json()["history"]],tags)
+            self.assertEqual(calls.await_count,4)
+
+    def test_cumulative_search_rechecks_stale_rows_and_respects_precedence(self):
+        import asyncio, research
+        today = research.today()
+        tags = [f"item {i}" for i in range(13)]
+        earlier = [f"item {i}" for i in range(13,26)]
+        previous = research.Evidence(source="eRank",previous_sets=[tags,earlier],keywords=[
+            research.Keyword(phrase=f"item {i}", searches="250", checked_on=today if i==1 else "2001-01-01",
+                             reason="Old product claim") for i in range(50)])
+        current = research.Evidence(source="eRank",keywords=[
+            research.Keyword(phrase=tags[0],checked_on=today,searches="27")])
+        async def lookup(session, sources):
+            return [research.Keyword(phrase=t,checked_on=today if t!=tags[2] else "",searches="55")
+                    for t in sources]
+        with patch.object(research,"keyword_rows",new=AsyncMock(side_effect=lookup)) as rpc:
+            asyncio.run(research.carry_history(None,current,previous,tags))
+            self.assertEqual([len(c.args[1]) for c in rpc.await_args_list],[20,18])
+            self.assertEqual(current.previous_sets,[tags,earlier])
+            self.assertNotIn(tags[2],current.measurements())
+            self.assertTrue(current.warnings)
+            self.assertEqual(current.measurements()[tags[0]].searches,"27")
+            self.assertEqual(current.measurements()[tags[1]].reason,"")
+            self.assertNotIn(tags[1],current.measurements(fresh=True))
+            current.tag_checks=[research.Keyword(phrase=tags[1],searches="Unknown")]
+            self.assertFalse(current.measurements()[tags[1]].checked_on)
+            previous.needs_review=True
+            blank=research.Evidence()
+            asyncio.run(research.carry_history(None,blank,previous,tags))
+            self.assertFalse(blank.history or blank.previous_sets)
+            self.assertEqual(rpc.await_count,2)
+
+    def test_cumulative_portfolios_revise_ineligible_tags(self):
+        import listings, research
+        terms=[f"object {i}" for i in range(17)]
+        rows=[research.Keyword(phrase=t,searches="50",checked_on=research.today()) for t in terms]
+        ev=research.Evidence(source="eRank",keywords=rows[:13],history=rows[13:],
+                             previous_sets=[terms[1:14],terms[4:17]])
+        choices=[listings.IntentChoice(phrase=t,fit="Seller",decision="Core",intent="Product",
+                                      reason="Test",family=t) for t in terms]
+        choices[-1].fit="Reject"
+        choices[-2].decision="Skip"
+        ai=Mock()
+        def choose(**kw):
+            answers={}
+            for task,q in kw["questions"].items():
+                options=q["criteria"]
+                winner=next(k for k,v in options.items() if set(json.loads(v))==set(terms[1:14]))
+                answers[task]=SimpleNamespace(choice=winner,probabilities={k:float(k==winner) for k in options})
+            return SimpleNamespace(answers=answers)
+        ai.decisions.create.side_effect=choose
+        proposal=SimpleNamespace(choices=choices,tags=terms[:13])
+        req=listings.WriteRequest(name="Object",current=self.fields,evidence=ev)
+        listings.review_portfolio(ai,req,[],proposal,ev.measurements(),set(terms)-{terms[-2]})
+        self.assertEqual(proposal.portfolio.winners["Overall"],"Previous")
+        self.assertIn("Earlier revised",proposal.portfolio.sets)
+        self.assertEqual(set(proposal.tags),set(terms[1:14]))
+        for group in proposal.portfolio.sets.values():
+            self.assertEqual(len(set(group)),13)
+            self.assertFalse(set(group)&set(terms[-2:]))
+
+    def test_research_tools(self):
+        import asyncio
+        import research
+        samples = [
+            {}, {"keywords":[{"keyword":"elephant statue"}]},
+            {"listings":[dict(listing_id=1, rank=1, shop_name="Shop", title="Elephant", price=12, currency_code="USD")]},
+            {"tags":["elephant statue", "teak figure", "cat gift"]},
+            {"keywords":{"elephant statue":{"avg_searches":{"value":"53"},"competition":{"value":0}}}},
+        ]
+        session = AsyncMock()
+        session.call_tool.side_effect = [SimpleNamespace(isError=False, structuredContent=x,
+            content=[SimpleNamespace(text=json.dumps(x))]) for x in samples]
+        result = asyncio.run(research.collect(session, research.Search(seed="Teak elephant")))
+        self.assertEqual(result.keywords[0].searches,"Unknown")
+        self.assertEqual(result.keywords[1].searches,"53")
+        self.assertEqual(result.keywords[1].competition,"0")
+        self.assertEqual(result.keywords[2].phrase, "teak figure")
+        self.assertEqual(result.keywords[2].source, "Competitor tag")
+        self.assertNotIn("cat gift", session.call_tool.call_args.args[1]["keywords"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,5 @@
 const state = {
-  viewMode: 'editor', // 'editor' | 'gallery'
+  viewMode: 'editor', // 'editor' | 'gallery' | 'listing'
   activeTool: 'generate',
   currentImage: null,
   allImages: [], // Full list from SQLite DB
@@ -485,6 +485,7 @@ async function submitRename(evt) {
     if (!res.ok) throw new Error(updated.detail || 'Rename failed');
 
     // Migrate cached components and active selection references
+    listing.renamePhoto(oldId, updated.image_id);
     if (state.componentsByImage[oldId]) {
       state.componentsByImage[updated.image_id] = state.componentsByImage[oldId];
       delete state.componentsByImage[oldId];
@@ -514,16 +515,23 @@ async function submitRename(evt) {
 
 // --- View Mode & Tool Navigation ---
 function setViewMode(mode, targetTool = null) {
+  const isListing = mode === 'listing';
   state.viewMode = mode;
   const isGallery = mode === 'gallery';
-  el.editorWorkspace.classList.toggle('hidden', isGallery);
+  document.body.classList.toggle('listing-mode', isListing);
+  document.getElementById('listingWorkspace').classList.toggle('hidden', !isListing);
+  document.getElementById('modeBtnListing').classList.toggle('active', isListing);
+  if (isListing || location.hash === '#listing') {
+    history.replaceState(null, '', location.pathname + location.search + (isListing ? '#listing' : ''));
+  }
+  el.editorWorkspace.classList.toggle('hidden', isGallery || isListing);
   el.galleryWorkspace.classList.toggle('hidden', !isGallery);
 
-  if (isGallery) {
+  if (isListing || isGallery) {
     el.modeBtnCreate.classList.remove('active');
     el.modeBtnEdit.classList.remove('active');
-    el.modeBtnGallery.classList.add('active');
-    loadFilteredGallery();
+    el.modeBtnGallery.classList.toggle('active', isGallery);
+    if (isGallery) loadFilteredGallery();
   } else {
     el.modeBtnGallery.classList.remove('active');
     switchTool(targetTool || state.activeTool);
@@ -531,6 +539,7 @@ function setViewMode(mode, targetTool = null) {
 }
 
 function switchTool(toolName) {
+  if (state.viewMode === 'listing') return setViewMode('editor', toolName);
   state.viewMode = 'editor';
   state.activeTool = toolName;
   el.editorWorkspace.classList.remove('hidden');
@@ -1566,7 +1575,7 @@ function renderGalleryGrid() {
           <button class="g-icon-pill flag-toggle ${item.flagged ? 'active-flag' : ''}" title="Flag for team review">⚑</button>
           <button class="g-icon-pill ok-toggle ${item.review_status === 'approved' ? 'active-ok' : ''}" title="Approve (OK)">✓ OK</button>
         </div>
-        <button class="g-select-box" title="Select for batch ZIP download or delete (Shift+Click for range)">✓</button>
+        <button class="g-select-box" title="Select for a listing, ZIP download or deletion (Shift+Click for range)">✓</button>
       </div>
       <div class="g-body">
         <div class="g-title-row">
@@ -2100,4 +2109,5 @@ el.btnDownload.addEventListener('click', () => {
   await checkHealth();
   switchTool('generate');
   await refreshDatabaseLists();
+  if (location.hash === '#listing' && state.viewMode === 'editor') listing.open();
 })();
