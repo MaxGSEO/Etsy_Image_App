@@ -498,7 +498,7 @@ def health():
 
     return {
         "status": "ok",
-        "listing_release": "smart-confirmation-1",
+        "listing_release": "smart-confirmation-2",
         "token_configured": token_ok,
         "token_source": token_source,
         "image_model": IMAGE_MODEL,
@@ -1273,4 +1273,4 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 @app.get("/")
 def serve_index():
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "private, no-store"})
