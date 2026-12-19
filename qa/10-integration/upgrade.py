@@ -38,7 +38,14 @@ import app
 from market.storage import SnapshotStore
 from pod import library
 
+backup = temp / "studio.before-operations.sqlite"
+assert backup.is_file()
+with sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True) as before:
+    assert before.execute("SELECT status FROM etsy_attempts").fetchone()[0] == "unknown"
+    assert not before.execute("SELECT 1 FROM sqlite_master WHERE name='etsy_operations'").fetchone()
+stamp = backup.stat().st_mtime_ns
 app.db.init_db()
+assert backup.stat().st_mtime_ns == stamp
 library.init()
 with TestClient(app.app) as client:
     for url in (path, "/api/etsy/status", "/api/listings/pod/library"):

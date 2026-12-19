@@ -2,6 +2,8 @@ import json
 import os
 import re
 import sqlite3
+import tempfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -53,7 +55,23 @@ def get_conn() -> sqlite3.Connection:
 
 def init_db() -> None:
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    with get_conn() as conn:
+    with closing(get_conn()) as conn, conn:
+        # Preserve the legacy ledger before the first operation-journal migration.
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "etsy_attempts" in tables and "etsy_operations" not in tables:
+            with tempfile.TemporaryDirectory(dir=DB_PATH.parent) as folder:
+                snapshot = Path(folder) / "studio.before-operations.sqlite"
+                with closing(sqlite3.connect(snapshot)) as copy, closing(sqlite3.connect(":memory:")) as restored:
+                    conn.backup(copy)
+                    copy.backup(restored)
+                    if (restored.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
+                            or restored.execute("PRAGMA foreign_key_check").fetchone()):
+                        raise RuntimeError("Studio backup did not pass restore checks.")
+                    if restored.execute("""SELECT 1 FROM etsy_attempts WHERE remote_id IS NOT NULL
+                                           GROUP BY shop, remote_id HAVING COUNT(*) > 1""").fetchone():
+                        raise RuntimeError("Resolve duplicate shop draft identities before migrating.")
+                snapshot.replace(DB_PATH.with_name(snapshot.name))
+                print("Studio pre-migration SQLite backup restored and verified.", flush=True)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS images (
