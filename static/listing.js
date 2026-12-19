@@ -32,6 +32,7 @@ const listing = (() => {
   function error(message = '') {
     $('Error').hidden = !message;
     $('Error').textContent = message;
+    if (message) $('Error').scrollIntoView({block:'nearest'});
   }
 
   async function run(label, fn) {
@@ -56,9 +57,12 @@ const listing = (() => {
   function status() {
     $('Status').textContent = dirty ? 'Unsaved changes' : revision ? 'Saved · v' + revision : 'New draft';
     $('Save').disabled = !dirty && revision > 0;
+    $('Save').textContent = fixture ? 'Save a copy' : 'Save draft';
   }
 
   function change() {
+    $('Reviewed').checked = false;
+    $('Receipt').textContent = '';
     dirty = true;
     status();
   }
@@ -77,6 +81,7 @@ const listing = (() => {
   function readProduct() {
     const name = $('Name').value.trim();
     if (!name) {
+      showStage('facts');
       $('Intake').open = true;
       throw new Error('Enter a working name under Product details.');
     }
@@ -344,7 +349,11 @@ const listing = (() => {
     $('TagError').textContent = issues.join(' ');
     $('TagCount').textContent = copy.tags.length + ' / 13';
     $('Verification').hidden = !catalog.erank || !copy.tags.length;
-    $('Coverage').textContent = coverage(copy.tags).label;
+    const report = coverage(copy.tags);
+    const checks = keywordMap();
+    const savedCount = copy.tags.filter(tag => checks.get(key(tag))?.checked_on).length;
+    $('Coverage').textContent = savedCount && report.missing.length === copy.tags.length ?
+      savedCount + '/' + copy.tags.length + ' saved eRank checks · Refresh for today' : report.label;
     $('Measure').disabled = !!issues.length || !copy.tags.length;
     $('Final').disabled = !!issues.length || !copy.title || !copy.description;
     $('TitleCount').textContent = count(copy.title) + ' / 140';
@@ -375,6 +384,7 @@ const listing = (() => {
       b.disabled = invalid[b.dataset.copy] || !copy[b.dataset.copy].length;
     });
     $('All').disabled = long || issues.length > 0 || fields.some(name => !copy[name].length);
+    preview();
     return !long && !issues.length;
   }
 
@@ -442,6 +452,7 @@ const listing = (() => {
 
   async function refresh() {
     catalog = await api('');
+    await refreshEtsy();
     options($('Draft'), [['New listing', ''], ...catalog.drafts.map(d =>
       [[d.name, d.source, d.alternative_count ? d.alternative_count + ' alternatives' : '',
         'v' + d.revision].filter(Boolean).join(' · '), d.id])]);
@@ -482,6 +493,312 @@ const listing = (() => {
     $('Meta').textContent = 'Etsy US · English  /  ' + evidence.source +
       (evidence.date ? ' · ' + evidence.date : '') + (stale ? ' · Check research against edited facts' : '');
   }
+
+  let etsy = {};
+  async function sellerRequest(path, data) {
+    const res = await fetch('/api/etsy/' + path, data ? {
+      method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
+    } : {cache:'no-store'});
+    const result = await res.json();
+    if (!res.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Check Etsy access.');
+    return result;
+  }
+  async function refreshEtsy() {
+    try { etsy = await sellerRequest('status'); } catch { etsy = {}; }
+    $('EtsyState').textContent = etsy.connected ?
+      etsy.name+' · '+etsy.shop+(etsy.writable ? ' · Private drafts only' : ' · Read only') :
+      etsy.configured ? 'Owner sign-in required' : 'Disconnected · Studio drafts, rehearsal and manual export only.';
+    $('EtsyConnect').hidden = !etsy.configured || etsy.connected;
+    $('EtsyDisconnect').hidden = $('Profiles').hidden = !etsy.connected;
+    if (initialized) preview();
+  }
+  $('EtsyDisconnect').onclick = async () => {
+    try { await sellerRequest('disconnect',{}); await refreshEtsy(); }
+    catch (err) { $('EtsyState').textContent = err.message; }
+  };
+  $('Profiles').onclick = () => run('Loading shop settings…', async () => {
+    const data = await sellerRequest('profiles',{});
+    for (const field of ['category','shipping','processing','returns','maker','made']) {
+      const input = offerInputs.find(e => e.name === field);
+      const list = input.list || document.createElement('datalist');
+      list.id = 'etsy-' + field;
+      const values = field === 'maker' ? ['i_did','collective'] : field === 'made' ?
+        ['2020_2026','made_to_order'] : Object.entries(data[field]).map(([k,v]) => k+' · '+v);
+      list.replaceChildren(...values.map(v => new Option(v,v)));
+      input.after(list);
+      input.setAttribute('list',list.id);
+    }
+    $('ProfilesInfo').hidden = false;
+    $('ProfilesInfo').textContent = 'Select exact suggestions for '+etsy.name+' · '+data.currency+' · '+data.languages.join(', ')+'. SKU stays in Studio. Complete additional attributes in Etsy.';
+  });
+  $('SendDraft').onclick = () => run('Checking private draft…', async () => {
+    if (simulation || archived || !etsy.writable || !$('Reviewed').checked) throw new Error('Review a genuine product first.');
+    if (dirty || !id) await save();
+    const path = id + '/';
+    const existing = await sellerRequest(path+'receipt',{});
+    if (existing.status) {
+      $('Receipt').textContent = 'Previous attempt · '+existing.status+' · v'+existing.revision+' · '+(existing.remote_id || 'Check the shop');
+      return;
+    }
+    if (!confirm('Create one private draft in '+etsy.name+' ('+etsy.shop+') from v'+revision+'? SKU stays in Studio. Nothing will be published.')) return;
+    try {
+      const result = await sellerRequest(path+'draft',{revision, confirm_shop:etsy.shop, confirm_draft:true});
+      $('Receipt').textContent = 'Private draft verified · Etsy ID '+result.remote_id+' · v'+result.revision;
+    } catch (err) {
+      const state = await sellerRequest(path+'receipt',{}).catch(() => null);
+      $('Receipt').textContent = state?.status ? 'Check Etsy · '+state.status+' · '+(state.remote_id || 'Unknown ID') : '';
+      throw err;
+    }
+  });
+
+  // Keep buyer ordering separate from the assistant's analysis references.
+  let buyer = [], selected = 0, undo = null, archived = false, simulation = false, fixture = false;
+  let gallery = [], stage = 'facts', drag = null;
+  const offerInputs = [...$('Offer').querySelectorAll('[name]')];
+  const offerValues = () => Object.fromEntries(offerInputs.map(el => [el.name, el.value.trim()]));
+  function setOffer(data = {}) {
+    for (const el of offerInputs) el.value = data[el.name] || (el.name === 'currency' ? 'USD' : '');
+    $('Reviewed').checked = !!data.reviewed;
+  }
+  function loadBuilder(draft) {
+    buyer = draft.buyer_photos || [];
+    fixture = draft.sku === 'TEST-ELEPHANT' && !draft.simulation;
+    simulation = !!draft.simulation || fixture;
+    archived = !!draft.archived;
+    selected = 0;
+    undo = null;
+    setOffer(draft.offer);
+    $('Receipt').textContent = '';
+    showStage(stage);
+  }
+  function locationForDraft() {
+    const base = stage === 'photos' ? '#products' : '#listing';
+    history.replaceState(null, '', base + '/' + stage + (id ? '/' + id : ''));
+  }
+  function showStage(next) {
+    stage = next;
+    $('Grid').dataset.stage = stage;
+    workspace.scrollTop = 0;
+    if (!$('Evidence').hidden) toggle(false);
+    for (const el of $('Steps').children) el.setAttribute('aria-current', el.dataset.step === stage ? 'step' : 'false');
+    if (state.viewMode === 'listing') {
+      document.getElementById('modeBtnProducts').classList.toggle('active', stage === 'photos');
+      document.getElementById('modeBtnListing').classList.toggle('active', stage !== 'photos');
+      locationForDraft();
+    }
+    $('Heading').textContent = stage === 'copy' ? 'Listing Builder' : 'Listing copy';
+    if (stage === 'photos') drawCatalog();
+    $('Demo').hidden = archived;
+    if (stage === 'facts' && !$('Name').value) $('Intake').open = true;
+    drawBuyer();
+    preview();
+  }
+  workspace.querySelectorAll('[data-step]').forEach(el => el.onclick = () => {
+    if (!busy) showStage(el.dataset.step);
+  });
+  function thumb(file, alt = '') {
+    return file ? '<img loading="lazy" alt="' + escapeHtml(alt) + '" src="/api/outputs/' + encodeURIComponent(file) + '">' :
+      '<span>Photo unavailable</span>';
+  }
+  function drawCatalog() {
+    const q = key($('Find').value);
+    const rows = catalog.drafts.filter(d => !!d.archived === $('Archived').checked && key(d.name + ' ' + d.sku).includes(q));
+    $('Products').innerHTML = rows.map(d => `<button data-product="${d.id}" aria-pressed="${id === d.id}">
+      ${d.cover ? thumb(d.cover) : '<span>—</span>'}<div>${escapeHtml(d.name)}<small>${escapeHtml(d.sku || 'No SKU')} · v${d.revision}</small>
+      <small>${d.archived ? 'Archived' : d.simulation || d.sku === 'TEST-ELEPHANT' ? 'Simulation' : 'Studio draft'}</small></div></button>`).join('') || '<p>No matching products.</p>';
+  }
+  $('Find').oninput = $('Archived').onchange = drawCatalog;
+  $('Products').onclick = e => {
+    const row = e.target.closest('[data-product]');
+    if (row && canReplace()) run('Opening…', async () => fill(await api('/' + row.dataset.product), row.dataset.product));
+  };
+  $('Create').onclick = () => { if (canReplace()) { fill(); showStage('facts'); $('Name').focus(); } };
+  $('Archive').onclick = () => run('Saving…', async () => {
+    archived = !archived;
+    try { await save(); } catch (err) { archived = !archived; throw err; }
+    $('Archived').checked = archived;
+    drawCatalog();
+  });
+  function drawBuyer() {
+    $('ProductTitle').textContent = $('Name').value || 'New product';
+    $('OfferProduct').textContent = [$('Name').value, $('Sku').value, simulation ? 'Simulation' : 'Studio draft'].filter(Boolean).join(' · ');
+    $('ProductInfo').textContent = [$('Sku').value, simulation ? 'Simulation · Saves separately from the reference' : 'Studio draft'].filter(Boolean).join(' · ');
+    $('Archive').hidden = !id || fixture;
+    $('Archive').textContent = archived ? 'Restore' : 'Archive';
+    const slot = buyer[selected];
+    $('Slots').textContent = buyer.length + ' / 20';
+    $('Hero').innerHTML = slot ? thumb(slot.image_id, slot.alt) : '<p>Choose the photos buyers will see.</p>';
+    $('Alt').value = slot?.alt || '';
+    $('Alt').disabled = !slot;
+    $('AltCount').textContent = count($('Alt').value) + ' / 500';
+    $('Attest').hidden = slot?.operation !== 'upload';
+    $('Original').checked = !!slot?.original;
+    $('Undo').disabled = !undo;
+    $('Order').innerHTML = buyer.map((p,i) => `<div draggable="true" data-pos="${i}" class="${i === selected ? 'current' : ''}">
+      <button data-action="select">${thumb(p.image_id)}<div>${i+1} · ${i ? 'Photo' : 'Cover'}<small>${escapeHtml(p.review_status || 'Missing')}</small></div></button>
+      <button data-action="cover" ${i ? '' : 'hidden'}>Make cover</button>
+      <button aria-label="Move up" data-action="up" ${i ? '' : 'disabled'}>↑</button>
+      <button aria-label="Move down" data-action="down" ${i+1 < buyer.length ? '' : 'disabled'}>↓</button>
+      <button aria-label="Remove" data-action="remove">×</button></div>`).join('');
+  }
+  function movePhoto(i, to) {
+    if (!buyer[i]) return;
+    undo = {buyer: buyer.slice(), selected};
+    const [slot] = buyer.splice(i,1);
+    if (to >= 0) buyer.splice(to,0,slot);
+    selected = Math.max(0,to);
+    change();
+    drawBuyer();
+  }
+  $('Undo').onclick = () => {
+    ({buyer, selected} = undo);
+    undo = null;
+    change();
+    drawBuyer();
+  };
+  $('Order').onclick = e => {
+    const button = e.target.closest('[data-action]');
+    if (!button) return;
+    const i = Number(button.closest('[data-pos]').dataset.pos);
+    const action = button.dataset.action;
+    if (action === 'select') { selected = i; drawBuyer(); }
+    else movePhoto(i, {cover:0, up:i-1, down:i+1, remove:-1}[action]);
+  };
+  $('Order').ondragstart = e => { drag = Number(e.target.closest('[data-pos]').dataset.pos); };
+  $('Order').ondragover = e => e.preventDefault();
+  $('Order').ondragend = () => { drag = null; };
+  $('Order').ondrop = e => {
+    e.preventDefault();
+    const row = e.target.closest('[data-pos]');
+    if (row && drag !== null) movePhoto(drag, Number(row.dataset.pos));
+    drag = null;
+  };
+  $('Alt').oninput = () => {
+    buyer[selected].alt = $('Alt').value;
+    $('AltCount').textContent = count($('Alt').value) + ' / 500';
+    change();
+  };
+  $('Original').onchange = () => { buyer[selected].original = $('Original').checked; change(); };
+  function drawChoices() {
+    const q = key($('Filter').value);
+    $('Choices').innerHTML = gallery.map((p,i) => {
+      if (($('Approved').checked && !p.approved) || !key(p.image_id+' '+p.product_id).includes(q)) return '';
+      const rank = buyer.findIndex(b => b.image_id === p.image_id);
+      return `<button data-index="${i}" aria-pressed="${rank >= 0}">${thumb(p.image_id)}
+        <b>${rank >= 0 ? '✓ '+(rank+1)+' · ' : ''}${escapeHtml(p.image_id)}</b>
+        <small>${escapeHtml(p.operation)} · v${p.version_number} · ${p.rating}/3 · ${escapeHtml(p.review_status)}</small></button>`;
+    }).join('') || '<p>No matches. Clear the filter or add photos under Product facts.</p>';
+  }
+  $('Filter').oninput = $('Approved').onchange = drawChoices;
+  $('BuyerUpload').onclick = () => $('BuyerFile').click();
+  $('BuyerFile').onchange = () => run('Uploading…', async () => {
+    const files = [...$('BuyerFile').files];
+    $('BuyerFile').value = '';
+    if (buyer.length + files.length > 20) throw new Error('Choose up to 20 photos.');
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('product_id', $('Sku').value);
+      const res = await fetch('/api/upload', {method:'POST', body:fd});
+      if (!res.ok) throw new Error('Could not upload ' + file.name);
+      const p = await res.json();
+      undo = {buyer:buyer.slice(),selected};
+      selected = buyer.length;
+      buyer.push({image_id:p.image_id, operation:p.operation, review_status:p.review_status, alt:''});
+      change();
+      drawBuyer();
+    }
+    await refreshDatabaseLists();
+  });
+  $('Pick').onclick = () => run('Opening gallery…', async () => {
+    const res = await fetch('/api/images');
+    if (!res.ok) throw new Error('Could not open the gallery.');
+    gallery = (await res.json()).images;
+    $('Filter').value = $('Sku').value;
+    $('Approved').checked = gallery.some(p => p.approved && p.product_id === $('Sku').value);
+    drawChoices();
+    $('Chooser').showModal();
+  });
+  $('Choices').onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    const p = gallery[button.dataset.index];
+    const idx = buyer.findIndex(b => b.image_id === p.image_id);
+    if (idx >= 0) movePhoto(idx,-1);
+    else {
+      if (buyer.length >= 20) return alert('Choose up to 20 photos.');
+      if (p.review_status === 'rejected') return alert('This photo was rejected by the team.');
+      undo = {buyer: buyer.slice(), selected};
+      buyer.push({image_id:p.image_id, alt:'', operation:p.operation, review_status:p.review_status});
+      change();
+    }
+    drawChoices();
+  };
+  $('Done').onclick = () => $('Chooser').close();
+  $('Chooser').onclose = drawBuyer;
+
+  function preview() {
+    if (!['copy','offer','review'].includes(stage)) return;
+    const copy = readCopy(), offer = offerValues(), metrics = keywordMap();
+    $('BuyerTitle').textContent = copy.title || 'Add a title';
+    $('BuyerDesc').textContent = copy.description;
+    $('BuyerPrice').textContent = offer.price ? offer.currency + ' ' + offer.price : 'Price pending';
+    $('PreviewImage').innerHTML = buyer.length ? thumb(buyer[0].image_id,buyer[0].alt) : '<p>Select a cover in Products & photos.</p>';
+    $('Thumbs').innerHTML = buyer.map((p,i) => `<button data-slot="${i}" aria-label="Preview photo ${i+1}">${thumb(p.image_id)}</button>`).join('');
+    const checked = copy.tags.filter(t => metrics.get(key(t))?.checked_on).length;
+    $('Measured').textContent = checked + '/' + copy.tags.length + ' tags with saved checks' + (stale ? ' · Refresh research' : '');
+    $('SendDraft').hidden = !etsy.writable || simulation || archived;
+    $('Destination').textContent = simulation ? 'Simulation only · Pending approvals are allowed for rehearsal. Nothing will be sent.' :
+      etsy.connected ? etsy.name+' · '+etsy.shop+(etsy.writable ? ' · Private drafts only. SKU stays in Studio.' : ' · Read only') :
+      'Etsy disconnected. Nothing will be sent or published.';
+    $('Terms').innerHTML = Object.entries({SKU:$('Sku').value,...offer}).map(([k,v]) =>
+      '<dt>'+escapeHtml(k)+'</dt><dd>'+escapeHtml(v || 'Missing')+'</dd>').join('');
+    const missingFields = Object.keys(offer).filter(k => !offer[k]);
+    if (!copy.title || !copy.description) missingFields.push('listing copy');
+    if (!$('Sku').value.trim()) missingFields.push('SKU');
+    if (!buyer.length) missingFields.push('photos');
+    $('MissingOffer').textContent = missingFields.length ? 'Missing · ' + missingFields.join(', ') : '';
+    $('CheckPhotos').textContent = buyer.length + ' photos · ' + buyer.filter(p => p.review_status === 'approved').length + ' approved · ' +
+      (buyer.some(p => p.original) ? 'Original identified' : 'Identify an original under Photos');
+  }
+  $('Thumbs').onclick = e => {
+    const btn = e.target.closest('button');
+    if (btn) {
+      const p = buyer[btn.dataset.slot];
+      $('PreviewImage').innerHTML = thumb(p.image_id,p.alt);
+    }
+  };
+  $('Mobile').onclick = () => {
+    $('Mobile').textContent = $('Frame').classList.toggle('mobile') ? 'Desktop' : 'Mobile';
+  };
+  $('Offer').oninput = () => { change(); preview(); };
+  $('Demo').onclick = () => {
+    if (!confirm('Replace the offer with sample values and save as a separate simulation?')) return;
+    if (!fixture) { id = ''; revision = 0; $('Draft').value = ''; $('Version').hidden = true; }
+    simulation = true;
+    setOffer({price:'48.00',currency:'USD',quantity:'1',category:'Figurines',shipping:'Thailand · sample',
+      processing:'1–3 business days',returns:'Sample · 30 days',maker:'Shop member (sample)',made:'2026 (sample)',renewal:'Manual'});
+    change();
+    drawBuyer();
+    preview();
+  };
+  $('Reviewed').onchange = () => { dirty = true; $('Receipt').textContent = ''; status(); };
+  $('Pack').onclick = () => run('Preparing ZIP…', async () => {
+    if (dirty || !id) await save();
+    const res = await fetch('/api/listings/'+id+'/pack?revision='+revision);
+    if (!res.ok) throw new Error((await res.json()).detail);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await res.blob());
+    link.download = res.headers.get('Content-Disposition').split('"')[1];
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  });
+  $('Rehearse').onclick = () => run('Checking draft…', async () => {
+    if (dirty || !id) await save();
+    const result = await api('/'+id+'/rehearse?revision='+revision,{});
+    $('Receipt').textContent = result.status + ' · v' + revision + ' · ' + result.photos + ' photos · ' + result.tags + ' tags. No Etsy draft was created.';
+  });
+
 
   function fill(draft = {}, draftId = '', head = 0) {
     id = draftId;
@@ -526,11 +843,12 @@ const listing = (() => {
     pictures();
     review();
     toggle(false);
+    loadBuilder(draft);
     status();
     workspace.scrollTop = 0;
   }
 
-  async function open(fromGallery = false) {
+  async function open(fromGallery = false, next = 'facts', draftId = '') {
     if (busy || (fromGallery && !canReplace())) return;
     setViewMode('listing');
     await run('Opening…', async () => {
@@ -543,10 +861,11 @@ const listing = (() => {
         fill({sku: skus.size === 1 ? [...skus][0] : '', photo_ids: ids});
         change();
       } else if (!initialized) {
-        const latest = catalog.drafts[0];
+        const latest = catalog.drafts.find(d => d.id === draftId) || catalog.drafts.find(d => !d.archived);
         if (latest) fill(await api('/' + latest.id), latest.id);
         else fill();
       } else pictures();
+      showStage(next);
     });
   }
 
@@ -910,21 +1229,34 @@ const listing = (() => {
     catch { showToast('Clipboard unavailable. Select the text or download it instead.', true); }
   }
 
-  $('Save').onclick = () => run('Saving…', async () => {
+  $('Save').onclick = () => run('Saving…', save);
+  async function save() {
     if (!validate()) throw new Error('Fix the title or tags before saving.');
     const product = readProduct();
-    const saved = await api('/' + (id || crypto.randomUUID()), {
-      ...product, revision, fields: readCopy(), questions, reasons, accepted_review: acceptedReview,
+    if (fixture) product.name = ('Rehearsal · ' + product.name.replace(/^SIMULATION - /i, '')).slice(0,140);
+    if (buyer.some(p => !p.image_id)) throw new Error('Remove missing listing photos first.');
+    const saved = await api('/' + (fixture ? crypto.randomUUID() : id || crypto.randomUUID()), {
+      ...product, revision: fixture ? 0 : revision, buyer_photos:buyer, simulation, archived,
+      offer:{...offerValues(),reviewed:$('Reviewed').checked}, fields: readCopy(), questions, reasons, accepted_review: acceptedReview,
       description_sections: descriptionSections,
     }, 'PUT');
+    if (fixture) $('NameHeading').textContent = $('Name').value = product.name;
+    fixture = false;
     id = saved.id;
+    locationForDraft();
     revision = saved.revision;
     dirty = false;
     await refresh();
     $('Version').hidden = revision < 2;
     options($('Version'), Array.from({length: revision}, (_, i) => ['Version ' + (revision-i), revision-i]));
+    const current = await api('/' + id + '?revision=' + revision);
+    buyer = current.buyer_photos;
+    simulation = current.simulation;
+    drawBuyer();
+    drawCatalog();
+    preview();
     showToast('Draft saved · v' + revision);
-  });
+  }
 
   $('Draft').onchange = () => {
     const chosen = $('Draft').value;
@@ -935,7 +1267,7 @@ const listing = (() => {
     if (!canReplace()) { $('Version').value = revision; return; }
     run('Opening…', async () => fill(await api('/' + id + '?revision=' + $('Version').value), id, revision));
   };
-  $('New').onclick = () => { if (canReplace()) fill(); };
+  $('New').onclick = () => $('Create').click();
   $('Import').onclick = () => $('File').click();
   $('File').onchange = () => {
     const file = $('File').files[0];
@@ -1073,10 +1405,12 @@ const listing = (() => {
     });
   }
 
+  document.getElementById('modeBtnProducts').onclick = () => open(false,'photos');
   document.getElementById('modeBtnListing').onclick = () => open();
   document.getElementById('prepareListing').onclick = () => open(true);
   window.addEventListener('focus', () => {
     if ($('Providers').open && !busy) return checkProviders();
+    if (state.viewMode === 'listing' && initialized && !busy && etsy.configured) refreshEtsy();
     if (state.viewMode === 'listing' && catalog?.connect && !catalog.erank && !busy) {
       refresh().catch(() => error('Could not refresh the connection.'));
     }
@@ -1085,6 +1419,7 @@ const listing = (() => {
     if (dirty) { event.preventDefault(); event.returnValue = ''; }
   });
   function renamePhoto(oldId, newId) {
+    for (const slot of buyer) if (slot.image_id === oldId) slot.image_id = newId;
     for (const row of factSheet) if (row.image_id === oldId) row.image_id = newId;
     if (photos?.includes(oldId)) photos[photos.indexOf(oldId)] = newId;
   }

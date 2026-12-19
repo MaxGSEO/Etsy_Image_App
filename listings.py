@@ -1,5 +1,9 @@
 """Listing drafts and clean copy. Research data stays separate from seller facts."""
 
+import hashlib
+import zipfile
+import csv
+from fastapi.responses import StreamingResponse
 import base64
 import io
 import json
@@ -159,7 +163,33 @@ class EditorialResult(ModularDescription):
     summary: SectionText
 
 
+class BuyerPhoto(BaseModel):
+    image_id: str = Field(max_length=255)
+    alt: str = Field(default="", max_length=500)
+    digest: str = Field(default="", max_length=64)
+    original: bool = False
+
+
+class Offer(BaseModel):
+    price: str = Field(default="", pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,2})?)?$")
+    currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
+    quantity: str = Field(default="", pattern=r"^(?:[1-9][0-9]{0,5})?$")
+    category: str = Field(default="", max_length=450)
+    shipping: str = Field(default="", max_length=160)
+    processing: str = Field(default="", max_length=100)
+    returns: str = Field(default="", max_length=100)
+    maker: str = Field(default="", max_length=80)
+    made: str = Field(default="", max_length=80)
+    renewal: Literal["Manual", "Automatic", ""] = ""
+    reviewed: bool = False
+
+
 class Draft(Product):
+    buyer_photos: list[BuyerPhoto] = Field(default_factory=list, max_length=20)
+    offer: Offer = Field(default_factory=Offer)
+    simulation: bool = False
+    archived: bool = False
+
     description_sections: list[DescriptionSection] = Field(default_factory=list, max_length=12)
     revision: int = Field(default=0, ge=0)
     fields: Copy
@@ -1019,7 +1049,12 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
 def index():
     with db.get_conn() as conn:
         rows = conn.execute("""
-            SELECT id, name, revision, saved_at, json_extract(body, '$.evidence.source') AS source,
+            SELECT id, name, revision, saved_at,
+                   json_extract(body,'$.sku') AS sku, json_extract(body,'$.archived') AS archived,
+                   json_extract(body,'$.simulation') AS simulation,
+                   COALESCE((SELECT image_id FROM buyer_photos b WHERE b.id=v.id AND b.revision=v.revision AND position=0),
+                     (SELECT image_id FROM listing_photos p WHERE p.id=v.id AND p.revision=v.revision AND position=0)) AS cover,
+                   json_extract(body, '$.evidence.source') AS source,
                    (SELECT COUNT(*) FROM json_each(v.body, '$.evidence.tag_checks') AS k
                     WHERE json_extract(k.value, '$.source')='eRank alternative') AS alternative_count
             FROM listing_versions v
@@ -1042,7 +1077,11 @@ def get_draft(listing_id: UUID, revision: int | None = None):
         photos = [p[0] for p in conn.execute(
             "SELECT image_id FROM listing_photos WHERE id=? AND revision=? ORDER BY position",
             (key, row["revision"]))]
-    return {**json.loads(row["body"]), "revision": row["revision"], "missing": photos.count(None),
+        buyer = [dict(b) for b in conn.execute(
+            """SELECT b.image_id, b.alt, b.digest, b.original, i.review_status, i.operation
+               FROM buyer_photos b LEFT JOIN images i ON b.image_id=i.id
+               WHERE b.id=? AND b.revision=? ORDER BY b.position""", (key, row["revision"]))]
+    return {**json.loads(row["body"]), "buyer_photos": buyer, "revision": row["revision"], "missing": photos.count(None),
             "photo_ids": [p for p in photos if p]}
 
 
@@ -1056,10 +1095,28 @@ def save_draft(listing_id: UUID, draft: Draft):
         actual = conn.execute("SELECT MAX(revision) FROM listing_versions WHERE id=?", (key,)).fetchone()[0]
         if (actual or 0) != draft.revision:
             raise HTTPException(409, "A newer revision exists. Download your copy before reopening the draft.")
-        body = draft.model_dump_json(exclude={"revision", "photo_ids"})
+        previous = conn.execute("SELECT body FROM listing_versions WHERE id=? AND revision=?", (key, actual)).fetchone()
+        prior = json.loads(previous[0]) if previous else {}
+        if prior.get("sku") == "TEST-ELEPHANT" and not prior.get("simulation"):
+            raise HTTPException(409, "This reference is read-only. Make a rehearsal copy first.")
+        draft.simulation = bool(prior.get("simulation") or draft.simulation or draft.sku == "TEST-ELEPHANT")
+        body = draft.model_dump_json(exclude={"revision", "photo_ids", "buyer_photos"})
         if len(body) > 300000:
             raise HTTPException(413, "This draft exceeds 300,000 characters.")
         conn.execute("INSERT INTO listing_versions VALUES (?,?,?,?,?)", (key, next_rev, draft.name, body, saved))
+        seen = set()
+        for i, slot in enumerate(draft.buyer_photos):
+            meta = conn.execute("SELECT operation FROM images WHERE id=?", (slot.image_id,)).fetchone()
+            if not meta or slot.image_id in seen:
+                raise HTTPException(409, f"Remove missing or duplicate buyer photo {i+1}.")
+            seen.add(slot.image_id)
+            digest = hashlib.sha256(buyer_file(slot.image_id).read_bytes()).hexdigest()
+            if slot.digest and digest != slot.digest:
+                raise HTTPException(409, f"Buyer photo {i+1} changed. Select it again.")
+            if slot.original and meta[0] != "upload":
+                raise HTTPException(422, "Only an original upload can be marked as unedited.")
+            conn.execute("INSERT INTO buyer_photos VALUES (?,?,?,?,?,?,?)",
+                         (key, next_rev, i, slot.image_id, digest, slot.alt, slot.original))
         for i, photo in enumerate(dict.fromkeys(draft.photo_ids)):
             if not conn.execute("SELECT 1 FROM images WHERE id=?", (photo,)).fetchone():
                 raise HTTPException(409, "A photo was renamed or removed. Reload or remove that reference.")
@@ -1106,3 +1163,82 @@ def import_dossier(payload: dict):
         )
     except (KeyError, ValueError, TypeError, IndexError, AttributeError):
         raise HTTPException(422, "Use an English Etsy US dossier replay JSON with valid copy and evidence.")
+
+def buyer_file(image_id):
+    if not image_id or "/" in image_id or "\\" in image_id:
+        raise HTTPException(409, "Select the missing photo again.")
+    path = db.OUTPUTS_DIR / image_id
+    if not path.is_file() or path.is_symlink() or path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise HTTPException(409, "A listing photo is unavailable. Replace it before continuing.")
+    return path
+
+
+def inspect_revision(listing_id, revision):
+    draft = get_draft(listing_id)
+    if draft["revision"] != revision:
+        raise HTTPException(409, "The draft changed. Reload the latest revision.")
+    offer = draft.get("offer", {})
+    photos = draft["buyer_photos"]
+    issues = []
+    for name in ("price", "currency", "quantity", "category", "shipping", "processing",
+                 "returns", "maker", "made", "renewal"):
+        if not offer.get(name, "").strip() or (name == "price" and float(offer[name]) <= 0):
+            issues.append("Check " + name + ".")
+    for name in ("title", "description"):
+        if not draft["fields"][name].strip():
+            issues.append("Add a " + name + ".")
+    if not draft.get("sku", "").strip():
+        issues.append("Enter a SKU.")
+    if not photos or not any(p["original"] and p["operation"] == "upload" for p in photos):
+        issues.append("Identify an unedited seller photo.")
+    if not offer.get("reviewed") or draft["contents"] == "unsure":
+        issues.append("Review the copy, contents and photo rights.")
+    for i, photo in enumerate(photos, 1):
+        if photo["review_status"] != "approved" and not (draft.get("simulation") and photo["review_status"] == "pending"):
+            issues.append(f"Approve photo {i} in Gallery & Team.")
+    return draft, issues
+
+
+def photo_bytes(photo):
+    data = buyer_file(photo["image_id"]).read_bytes()
+    if hashlib.sha256(data).hexdigest() != photo["digest"]:
+        raise HTTPException(409, "A photo changed. Select it again.")
+    return data
+
+
+@router.post("/{listing_id}/rehearse")
+def rehearse(listing_id: UUID, revision: int):
+    draft, issues = inspect_revision(listing_id, revision)
+    for photo in draft["buyer_photos"]:
+        photo_bytes(photo)
+    if issues:
+        raise HTTPException(422, " ".join(issues))
+    return dict(simulation=True, sent=False, revision=revision, photos=len(draft["buyer_photos"]),
+                tags=len(draft["fields"]["tags"]), sku=draft["sku"], status="Local rehearsal complete")
+
+
+@router.get("/{listing_id}/pack")
+def pack(listing_id: UUID, revision: int):
+    draft, issues = inspect_revision(listing_id, revision)
+    demo = draft.get("simulation") or draft.get("sku") == "TEST-ELEPHANT"
+    label = "SIMULATION" if demo else "WORK-IN-PROGRESS" if issues else "MANUAL-REVIEW"
+    manifest = dict(status=label, revision=revision, sku=draft.get("sku"), issues=issues, photos=[])
+    fields = draft["fields"]
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as z:
+        z.writestr("listing.txt", "\n\n".join([fields["title"], ", ".join(fields["tags"]), fields["description"]]))
+        csvfile = io.StringIO()
+        offer = {"sku": draft.get("sku", ""), **draft.get("offer", {})}
+        writer = csv.writer(csvfile)
+        writer.writerow(offer.keys())
+        writer.writerow("'" + str(v) if str(v).lstrip().startswith(("=", "+", "-", "@")) else v for v in offer.values())
+        z.writestr("offer.csv", csvfile.getvalue().encode("utf-8-sig"))
+        for i, photo in enumerate(draft["buyer_photos"], 1):
+            data = photo_bytes(photo)
+            filename = f"{i:02d}" + buyer_file(photo["image_id"]).suffix
+            z.writestr("photos/" + filename, data)
+            manifest["photos"].append(dict(file=filename, alt=photo["alt"], sha256=photo["digest"]))
+        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+    stream.seek(0)
+    return StreamingResponse(iter(lambda: stream.read(65536), b""), media_type="application/zip",
+                             headers={"Content-Disposition": f'attachment; filename="{label}-v{revision}.zip"'})

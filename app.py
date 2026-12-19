@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).with_name(".env"))
 import db
 import listings
+import etsy_drafts
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -78,7 +79,7 @@ def _is_authenticated(request: Request) -> bool:
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    if request.url.path.startswith("/api/listings"):
+    if request.url.path.startswith(("/api/listings", "/api/etsy")):
         origin = request.headers.get("origin")
         allowed = {str(request.base_url).rstrip("/")}
         domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
@@ -190,8 +191,10 @@ def login_submit(req: LoginRequest):
 
 
 @app.post("/api/auth/logout")
-def logout_submit():
+def logout_submit(request: Request):
+    etsy_drafts.sessions.pop(request.cookies.get(etsy_drafts.COOKIE), None)
     resp = JSONResponse({"ok": True})
+    resp.delete_cookie(etsy_drafts.COOKIE, secure=True, httponly=True)
     resp.delete_cookie(AUTH_COOKIE_NAME)
     return resp
 
@@ -1260,6 +1263,7 @@ def get_output(filename: str):
 
 
 app.include_router(listings.router)
+app.include_router(etsy_drafts.router)
 
 
 @app.post("/api/listings/generate")

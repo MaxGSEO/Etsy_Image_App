@@ -32,6 +32,137 @@ class ListingsTest(unittest.TestCase):
                            description="A teak elephant.")
         self.data = dict(name="Teak elephant", facts="ไม้สัก", fields=self.fields)
 
+    def buyer_draft(self):
+        db = self.app.db
+        files = [uuid.uuid4().hex + ".png" for _ in range(3)]
+        for file in files:
+            (db.OUTPUTS_DIR / file).write_bytes(file.encode())
+            db.create_image_record(file, 100, 100, "test", "upload")
+            db.update_review(file, review_status="approved")
+        offer = dict(price="48.00", currency="USD", quantity="1", category="11 · Figurines",
+                     shipping="12 · Thailand", processing="13 · Ready", returns="14 · No returns",
+                     maker="i_did", made="2020_2026", renewal="Manual", reviewed=True)
+        self.data.update(offer=offer, sku=uuid.uuid4().hex, photo_ids=files,
+                         buyer_photos=[dict(image_id=f, original=True, alt="Photo "+str(i))
+                                       for i, f in enumerate(reversed(files))])
+        self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
+        return files
+
+    def test_buyer_gallery_pack_and_pin(self):
+        import io
+        import zipfile
+        files = self.buyer_draft()
+        db = self.app.db
+        db.rename_image_record(files[0], "new_name")
+        current = self.client.get(self.path).json()
+        self.assertEqual(current["photo_ids"][0], "new_name.png")
+        self.assertEqual(current["buyer_photos"][2]["image_id"], "new_name.png")
+        pack = self.client.get(self.path+"/pack?revision=1")
+        with zipfile.ZipFile(io.BytesIO(pack.content)) as z:
+            self.assertEqual(z.read("photos/01.png"), files[-1].encode())
+            self.assertNotIn(self.data["facts"], z.read("listing.txt").decode())
+            self.assertEqual(json.loads(z.read("manifest.json"))["photos"][2]["alt"], "Photo 2")
+        uri = self.path+"/rehearse?revision=1"
+        self.assertFalse(self.client.post(uri).json()["sent"])
+        db.update_review(files[2], review_status="rejected")
+        self.assertEqual(self.client.post(uri).status_code, 422)
+        (db.OUTPUTS_DIR/files[1]).write_bytes(b"changed")
+        self.assertEqual(self.client.get(self.path+"/pack?revision=1").status_code, 409)
+        self.assertEqual(self.client.put(self.path, json=current).status_code, 409)
+        self.assertEqual(self.client.get(self.path).json()["revision"], 1)
+
+    def test_no_duplicate_or_deleted_photos(self):
+        files = self.buyer_draft()
+        self.data["revision"] = 1
+        self.data["buyer_photos"] *= 2
+        self.assertEqual(self.client.put(self.path, json=self.data).status_code, 409)
+        self.app.db.delete_image_record(files[0])
+        self.assertIsNone(self.client.get(self.path).json()["buyer_photos"][2]["image_id"])
+        self.assertEqual(self.client.post(self.path+"/rehearse?revision=1").status_code, 409)
+
+    def test_simulation_fork_and_approval(self):
+        files = self.buyer_draft()
+        self.data.update(revision=1, simulation=True)
+        self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
+        self.data.update(revision=2, simulation=False)
+        self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
+        self.assertTrue(self.client.get(self.path).json()["simulation"])
+        self.assertEqual(self.client.post(self.path+"/rehearse?revision=1").status_code, 409)
+
+    def owner_request(self):
+        import time
+        import etsy_drafts as etsy
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, APP_PASSWORD="pw", ETSY_ORIGIN="https://testserver",
+                            ETSY_SHOP_ID="42", ETSY_KEYSTRING="key", ETSY_SHARED_SECRET="secret",
+                            ETSY_DRAFT_WRITES="true"))
+        stack.enter_context(patch.dict(etsy.sessions, {"owner":dict(shop="42", token="sample", scopes=etsy.SCOPES,
+                                                            expires=time.time()+500, name="shop")}))
+        client = stack.enter_context(TestClient(self.app.app, base_url="https://testserver",
+                                                headers={"Origin":"https://testserver"}))
+        client.post("/api/auth/login", json={"password":"pw"})
+        self.uri = self.path.replace("/listings/", "/etsy/")+"/draft"
+        self.payload = dict(revision=1, confirm_shop="42", confirm_draft=True)
+        self.assertEqual(client.post(self.uri,json=self.payload).status_code,403)
+        client.cookies.set(etsy.COOKIE,"owner")
+        self.mock_call = stack.enter_context(patch.object(etsy,"call"))
+        stack.enter_context(patch.object(etsy,"choices",return_value=dict(
+            currency="USD",languages=["en"],category={11:"Figurines"},shipping={12:"Thailand"},
+            processing={13:"Ready"}, returns={14:"No returns"})))
+        return client
+
+    def test_draft_only_contract_and_idempotence(self):
+        self.buyer_draft()
+        client = self.owner_request()
+        self.assertEqual(client.post(self.uri,json={**self.payload,"state":"active"}).status_code,422)
+        self.assertEqual(client.post(self.uri,json=self.payload,headers={"Origin":"https://bad.test"}).status_code,403)
+        self.assertEqual(client.post(self.uri,json={**self.payload,"confirm_shop":"1"}).status_code,403)
+        self.mock_call.assert_not_called()
+        images = []
+        remote = dict(listing_id=57,shop_id=42,state="draft")
+        def fake(token,path,**kwargs):
+            if path == "shops/42/listings":
+                body = kwargs["data"]
+                self.assertNotIn("state",body)
+                remote.update(body)
+                remote.update(price=dict(amount=4800,divisor=100,currency_code="USD"),
+                              tags=self.fields["tags"],is_supply=False,should_auto_renew=False)
+                return remote
+            if path == "shops/42/listings/57/images":
+                rank = len(images)+1
+                self.assertEqual(kwargs["data"]["rank"], str(rank))
+                images.append(dict(rank=rank,listing_image_id=100+rank,alt_text=kwargs["data"]["alt_text"]))
+                return images[-1]
+            self.assertFalse(kwargs)
+            return {"listings/57":remote,"listings/57/images":{"results":images}}[path]
+        self.mock_call.side_effect = fake
+        result = client.post(self.uri,json=self.payload)
+        self.assertEqual(result.json()["status"], "verified")
+        count = self.mock_call.call_count
+        self.assertEqual(client.post(self.uri,json=self.payload).json(), result.json())
+        self.assertEqual(self.mock_call.call_count,count)
+        self.assertEqual(len(images),3)
+
+    def test_ambiguous_etsy_write_stops_replay(self):
+        from fastapi import HTTPException
+        self.buyer_draft()
+        client = self.owner_request()
+        self.mock_call.side_effect = HTTPException(502, "timeout")
+        self.assertEqual(client.post(self.uri,json=self.payload).status_code,502)
+        self.assertEqual(client.post(self.uri,json=self.payload).status_code,409)
+        self.assertEqual(self.mock_call.call_count,1)
+
+    def test_etsy_blocks_simulation_and_disabled_writes(self):
+        self.data.update(simulation=True)
+        self.buyer_draft()
+        client = self.owner_request()
+        self.assertEqual(client.post(self.uri,json=self.payload).status_code,409)
+        with patch.dict(os.environ,ETSY_DRAFT_WRITES="false"):
+            self.assertEqual(client.post(self.uri,json=self.payload).status_code,403)
+        self.mock_call.assert_not_called()
+
+
     def test_revisions_conflict_and_preserved_notes(self):
         self.assertEqual(self.client.put(self.path, json=self.data).json()["revision"], 1)
         self.assertEqual(self.client.put(self.path, json=self.data).status_code, 409)

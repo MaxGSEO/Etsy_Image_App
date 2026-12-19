@@ -177,3 +177,99 @@
   #lsRows td { font-size:13px; }
   #lsChips button { font-size:14px; padding:6px 11px; }
 }
+
+/* The same copy editor and research drawer serve both the assistant and the builder. */
+#lsSteps {display:flex; gap:12px; flex-wrap:wrap; max-width:1440px; margin:auto; padding:14px 0; border-bottom:1px solid var(--border)}
+#lsSteps button,#lsOrder button,#lsProducts button,#lsThumbs button,#lsChoices button {
+  font:inherit; color:inherit; border:1px solid transparent; background:none; cursor:pointer; border-radius:10px; padding:7px 10px;
+}
+#lsSteps button[aria-current=step],#modeBtnProducts.active {color:var(--accent-text); background:var(--accent); font-weight:600}
+#lsSteps button:hover,#lsOrder button:hover,#lsProducts button:hover,#lsChoices button:hover {box-shadow:inset 0 0 0 1px var(--accent)}
+#lsGrid:not([data-stage=photos]) :is(#lsCatalog,#lsBuyer),
+#lsGrid:not([data-stage=facts]) .ls-product,
+#lsGrid:not([data-stage=copy],[data-stage=facts]) .ls-copy,
+#lsGrid:not([data-stage=offer]) #lsOffer,
+#lsGrid:not([data-stage=review]) #lsSummary,
+#lsGrid:not([data-stage=copy]) #lsToOffer,
+#lsGrid:is([data-stage=photos],[data-stage=facts],.inspecting) #lsPreview {display:none}
+#lsGrid[data-stage=photos] {grid-template-columns:minmax(245px,24%) minmax(0,1fr);gap:32px}
+#lsGrid:is([data-stage=copy],[data-stage=offer]):not(.inspecting) {grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+#lsGrid[data-stage=review] {grid-template-columns:1fr 1fr}
+#lsCatalog {border-right:1px solid var(--border);padding-right:20px}
+#lsCatalog>* ,#lsOffer>*,#lsSummary>*,#lsPreview>* {margin-bottom:16px}
+#lsProducts button,#lsOrder>div,#lsOrder button:first-child {display:flex; align-items:center; text-align:left; gap:9px}
+#lsProducts button {width:100%; border-bottom:1px solid var(--border);margin:5px 0}
+#lsProducts button[aria-pressed=true],#lsChoices button[aria-pressed=true],#lsOrder>div.current {border-color:var(--accent); background:rgba(243,200,139,.07)}
+#lsProducts img,#lsOrder img,#lsThumbs img {width:66px; height:66px; object-fit:cover;border-radius:7px}
+#lsProducts small,#lsOrder small,#lsChoices small {display:block;color:var(--text-muted);font-size:13px;margin-top:4px}
+#lsBuyer .ls-row,#lsPreview .ls-row,#lsSummary .ls-row,#lsChooser .ls-row,.ls-next {justify-content:space-between}
+.ls-next {display:flex;gap:10px;flex-wrap:wrap;padding:18px 0; border-top:1px solid var(--border);margin-top:18px}
+.ls-photo-layout,.ls-inputs {display:grid; grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:22px}
+#lsHero,#lsPreviewImage {display:grid;place-items:center;background:var(--glass);border-radius:14px;min-height:220px;margin:0 0 14px;overflow:hidden}
+#lsHero img,#lsPreviewImage img {width:100%;object-fit:contain;max-height:50vh;background:#ecebe8}
+#lsOrder {max-height:49vh;overflow:auto;margin:12px 0}
+#lsOrder>div {border:1px solid var(--border-strong);border-radius:12px;margin:0 0 9px;gap:1px;flex-wrap:wrap;padding:5px}
+#lsOrder button {font-size:14px;padding:5px}
+#lsOrder button:first-child {margin-right:auto;cursor:grab}
+#lsOrder button[data-action=cover] {color:var(--accent)}
+#lsBuyer p,#lsChooser p {margin:12px 0}
+#lsChooser {width:min(900px,94vw);max-height:85vh;overflow:auto;margin:auto;background:#241b12;color:var(--text-main);border:1px solid var(--border-strong);border-radius:18px;padding:24px}
+#lsChooser::backdrop {background:#000a}
+#lsFilter {max-width:60%}
+#lsChoices {display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:10px;margin-top:16px}
+#lsChoices button {font-size:13px;overflow-wrap:anywhere}
+#lsChoices img {width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}
+#lsThumbs {display:flex;overflow:auto;margin-bottom:12px}
+#lsThumbs button {padding:3px}
+#lsFrame.mobile {max-width:330px;margin:auto}
+#lsBuyerDesc {white-space:pre-wrap;max-height:130px;overflow:auto;margin-top:9px}
+#lsBuyerPrice {display:block;font-size:22px;margin-top:9px}
+.ls-inputs input {width:100%;padding:12px;border:1px solid var(--border-strong);background:var(--glass);color:inherit;font:inherit;border-radius:10px}
+.ls-inputs label>* {display:block;margin-top:5px}
+#lsTerms {display:grid;grid-template-columns:1fr 1.6fr}
+#lsTerms>* {border-bottom:1px solid var(--border);padding:7px 0}
+#lsTerms dt {text-transform:capitalize;color:var(--text-muted)}
+#lsTerms dd {text-align:right}
+#listingWorkspace #lsReceipt {color:var(--ok-green)}
+#listingWorkspace #lsDestination {color:var(--accent)}
+#listingWorkspace input[type=checkbox] {accent-color:var(--accent)}
+#listingWorkspace .ls-toolbar select {max-width:min(340px,90vw)}
+@media(max-width:1050px) {
+ .ls-photo-layout {grid-template-columns:1fr}
+ .listing-mode .topbar {gap:10px}
+ .listing-mode .mode-tab {padding:8px;font-size:13px}
+}
+@media(max-width:760px) {
+ #listingWorkspace #lsGrid[data-stage], .ls-inputs {grid-template-columns:minmax(0,1fr);gap:14px}
+ #lsCatalog {border:none;padding:0}
+ #lsProducts {max-height:180px;overflow:auto}
+ #lsSteps {flex-wrap:nowrap;overflow:auto;gap:4px}
+ #lsSteps button {white-space:nowrap;font-size:13px}
+ .listing-mode .mode-switcher {max-width:100%;overflow-x:auto;flex-shrink:1}
+ .listing-mode .mode-tab {white-space:nowrap;flex-shrink:0}
+ .listing-mode .brand {display:none}
+}
+
+#lsGrid[data-stage=copy] .ls-copy {order:-1}
+#lsGrid[data-stage=copy] #lsPreviewImage img {max-height:37vh}
+#lsGrid[data-stage=copy] #lsBuyerDesc {max-height:80px}
+#lsGrid[data-stage=review] #lsPreviewImage img {max-height:43vh}
+#lsGrid[data-stage=review] #lsTerms>* {padding:5px 0}
+#lsGrid[data-stage=photos] #lsHero img {max-height:42vh}
+#lsGrid[data-stage=review] #lsSummary>* {margin-bottom:10px}
+#lsGrid[data-stage=review] .ls-next {padding:12px 0 4px}
+#lsGrid #lsReceipt {font-weight:600}
+#lsGrid #lsReceipt:not(:empty) {padding:10px;background:var(--ok-bg);border-radius:9px}
+
+#lsGrid #lsMissingOffer {color:var(--accent)}
+#lsOrder button[data-action=select] {max-width:100%}
+@media(min-width:761px) {
+  #lsGrid[data-stage=copy] #lsPreview {align-self:start;position:sticky;top:14px}
+}
+@media(max-width:760px) {
+  .listing-mode .mode-switcher {flex-wrap:wrap}
+  .listing-mode .mode-tab {font-size:12px; padding:7px 4px}
+  #lsSteps {flex-wrap:wrap}
+  #lsSteps button {font-size:12px;padding:5px 7px}
+  #lsGrid[data-stage=review] #lsPreviewImage img {max-height:32vh}
+}

@@ -516,12 +516,13 @@ async function submitRename(evt) {
 // --- View Mode & Tool Navigation ---
 function setViewMode(mode, targetTool = null) {
   const isListing = mode === 'listing';
+  document.getElementById('modeBtnProducts').classList.remove('active');
   state.viewMode = mode;
   const isGallery = mode === 'gallery';
   document.body.classList.toggle('listing-mode', isListing);
   document.getElementById('listingWorkspace').classList.toggle('hidden', !isListing);
   document.getElementById('modeBtnListing').classList.toggle('active', isListing);
-  if (isListing || location.hash === '#listing') {
+  if (isListing || /^#(products|listing)(?:\/|$)/.test(location.hash)) {
     history.replaceState(null, '', location.pathname + location.search + (isListing ? '#listing' : ''));
   }
   el.editorWorkspace.classList.toggle('hidden', isGallery || isListing);
@@ -2109,5 +2110,8 @@ el.btnDownload.addEventListener('click', () => {
   await checkHealth();
   switchTool('generate');
   await refreshDatabaseLists();
-  if (location.hash === '#listing' && state.viewMode === 'editor') listing.open();
+  const [view, step, draftId] = location.hash.slice(1).split('/');
+  if (['listing','products'].includes(view) && state.viewMode === 'editor') {
+    listing.open(false, view === 'products' ? 'photos' : ['copy','offer','review'].includes(step) ? step : 'facts', draftId);
+  }
 })();
