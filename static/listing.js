@@ -1775,6 +1775,7 @@ const listing = (() => {
     if (!measured) result.summary = 'Seller facts only · Tags have no eRank verification. ' + result.summary;
     proposal = result;
     pendingReview = {...acceptedReview, before, pipeline:$('Pipeline').value,
+      ...(result.revised_choices ? {choices:result.revised_choices} : {}),
       title_sources:result.title_sources, summary:result.summary};
     const added = result.tags.filter(t => !before.tags.some(b => key(t) === key(b)));
     const removed = before.tags.filter(t => !result.tags.some(b => key(t) === key(b)));

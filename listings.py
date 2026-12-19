@@ -655,13 +655,17 @@ def save_fit(product_id, context, choices):
              for c in choices if c.family != "Unassessed"])
 
 
-def recheck_demand(client, req, choices, rows):
+def recheck_demand(client, req, choices, rows, *, recovery=False):
     """Independently check historical exclusions without exposing traffic or earlier judgments."""
     key = research.phrase_key
     prior = {key(t) for group in [req.evidence.recovery_tags, *req.evidence.previous_sets] for t in group}
     targets = [c for c in choices if key(c.phrase) in prior and c.fit in {"Reject", "Uncertain"}
-               and rows[key(c.phrase)].checked_on == research.today()
+               and key(c.phrase) in rows and rows[key(c.phrase)].checked_on == research.today()
                and research.demand_level(rows[key(c.phrase)].clicks) == 2]
+    if recovery:
+        targets = [c for c in choices if c.fit == "Uncertain" and c.decision in {"Core","Detail","Broad"}
+                   and key(c.phrase) in rows and rows[key(c.phrase)].checked_on == research.today()
+                   and semantic_terms(c.phrase) - GENERAL_TERMS and c.family != "Unassessed"][:20]
     if not targets:
         return {}
     questions = {f"fit{i}":dict(type="choice",criteria={
@@ -1488,6 +1492,7 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
         raise HTTPException(502, "The writer is unavailable. Check the Gemini model and quota. Your draft is unchanged.")
     if isinstance(proposal, EditorialResult):
         excluded = set()
+        reassessed = {}
         rounds = 0
         try:
             checked_sections(proposal, req.facts)
@@ -1537,6 +1542,17 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
                     and required <= {candidates[t].intent for t in baseline}
                     and len(select_intents([candidates[t] for t in baseline], allowed)) == 13) else []
                 tags, *_ = optimize_tags(candidates, rows, allowed, support, seed, sorted(pins), required)
+                if len(tags) != 13 and not reassessed:
+                    reserve = [c for c in req.accepted_review.choices
+                               if research.phrase_key(c.phrase) not in excluded]
+                    reassessed = recheck_demand(client, req, reserve, rows, recovery=True)
+                    for c in reserve:
+                        t = research.phrase_key(c.phrase)
+                        if t in reassessed and c.fit in {"Seller","Use"}:
+                            c.opportunity = commercial_opportunity(c, rows[t])
+                            candidates[t] = c
+                            allowed.add(t)
+                    tags, *_ = optimize_tags(candidates, rows, allowed, support, [], sorted(pins), required)
                 if len(tags) != 13:
                     raise HTTPException(409, "Insufficient verified alternatives. Draft unchanged.")
                 proposal.tags = tags
@@ -1548,6 +1564,8 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
                 proposal.summary = ("Automatically corrected and rechecked. " +
                                     (", ".join(replacements) if replacements else proposal.summary))[:2000]
             return {"corrected": bool(correction or rounds), "recovery_rounds": rounds,
+                    "recovery_checks": reassessed,
+                    "revised_choices": req.accepted_review.choices if reassessed else None,
                     "excluded_tags": sorted(excluded), **proposal.model_dump(), **fields.model_dump(), "explanations":[]}
         except ValidationError as exc:
             if correction:

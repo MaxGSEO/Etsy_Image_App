@@ -616,11 +616,13 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(generate().status_code,409)
             req.pop("locked_tags")
             req["accepted_review"]["portfolio"]["scoring_version"]="V13"
-            choices.append(dict(choices[0],phrase="teak art",family="other"))
+            choices.append(dict(choices[0],phrase="teak art",family="other",fit="Uncertain"))
             req["evidence"]["keywords"].append(dict(phrase="teak art",checked_on=research.today()))
-            ai.decisions.create.side_effect=[no,no,yes]
+            check=SimpleNamespace(answers={"fit0":SimpleNamespace(choice="Direct",confidence=.95)})
+            ai.decisions.create.side_effect=[no,no,check,yes]
             recovered=generate()
             self.assertEqual(recovered.status_code,200,recovered.text)
+            self.assertIn("teak art",recovered.json()["recovery_checks"])
             self.assertEqual(recovered.json()["recovery_rounds"],2)
             self.assertEqual(len(recovered.json()["excluded_tags"]),2)
             self.assertFalse(set(recovered.json()["excluded_tags"]) & set(recovered.json()["tags"]))
