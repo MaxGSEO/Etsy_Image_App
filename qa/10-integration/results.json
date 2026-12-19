@@ -1,0 +1,152 @@
+[
+  {
+    "case": "elephant-390",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 2,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-ELEPHANT",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "7ae8c42c0cf51efa0987decef33995f2559f48b769eadf9e3241e0156f720845"
+  },
+  {
+    "case": "ganesha-390",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 2,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-V5-GANESHA",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "4a98a7f30d96ae0104a989fdfa21455719829848eb04aaccefc55f45712ffad3"
+  },
+  {
+    "case": "bell-390",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 2,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-V5-BELL",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "33efbb62fe54f5e831eb50e03055d665415c43e78b07e98f3589bb0b221d4957"
+  },
+  {
+    "case": "gong-390",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 3,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-V5-GONG",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "d214084750b9c766b67baa55ed9357b7cb52bdf8126161d9f95efa2bf8d23ea3"
+  },
+  {
+    "case": "frame-390",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 2,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-V5-FRAME",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "884e77ef24406e7a94bed75bd3246f0f3d9cd1b3dc81cedc5e2ee5ecd77bea7d"
+  },
+  {
+    "case": "elephant-1440",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 2,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-ELEPHANT",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "86d5b401477edee0f59e604be7f7a19bb435f0f96290f677d1715816ba663b3b"
+  },
+  {
+    "case": "ganesha-1440",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 2,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-V5-GANESHA",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "2f96ed7b1906499c07b5e65576f6f40fdef7d8407a0239956d9b5a9a61ad250c"
+  },
+  {
+    "case": "bell-1440",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 2,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-V5-BELL",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "b214c4c1ad593a288361f8aa25777eb84e9f0cccd5eefd72416792c93fa83d11"
+  },
+  {
+    "case": "gong-1440",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 3,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-V5-GONG",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "2b22f939c75fddd6f00e00e6d1d1a1336e8420aaf1bca99fe3e5c4514d30d6a5"
+  },
+  {
+    "case": "frame-1440",
+    "download_error": null,
+    "receipt": {
+      "simulation": true,
+      "sent": false,
+      "revision": 2,
+      "photos": 3,
+      "tags": 13,
+      "sku": "TEST-V5-FRAME",
+      "status": "Local rehearsal complete"
+    },
+    "files": 6,
+    "sha256": "3f061e9336b9e5152bd7880fe90a176a522d0493cf7f285e06ba49517a40135f"
+  }
+]

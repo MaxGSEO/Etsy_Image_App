@@ -77,13 +77,15 @@ async function run() {
     assert.match(checked, /Last verified v2.*Checked/);
     assert.match(checked, /Etsy ID 910000000000000100/);
     assert.deepEqual(errors, []);
+    await context.close();
     console.log('Browser smoke passed: profiles, partial receipt, explicit resume and verification of the same draft ID.');
   } finally {
     await browser.close();
   }
 }
 
-run().catch(error => {
+// Exit only after all assertions and browser.close() have resolved.
+run().then(() => process.exit(0)).catch(error => {
   console.error('Browser smoke failed at ' + step + ' (' + error.name + ').');
-  process.exitCode = 1;
+  process.exit(1);
 });
