@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 import base64
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -1476,7 +1477,12 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
             errors = [dict(field=e["loc"], problem=e["type"]) for e in exc.errors()[:8]]
             return write_copy(original_request, client, correction={"validation": errors})
         raise HTTPException(502, "The writer returned invalid copy. Your fields were kept. Try again or edit manually.")
-    except Exception:
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        logging.getLogger(__name__).warning("Listing writer failure target=%s type=%s status=%s",
+            req.target, type(exc).__name__, code if isinstance(code, int) else "unknown")
+        if code == 429:
+            raise HTTPException(429, "Gemini usage limit reached. Check quota before retrying. Draft unchanged.") from exc
         raise HTTPException(502, "The writer is unavailable. Check the Gemini model and quota. Your draft is unchanged.")
     if isinstance(proposal, EditorialResult):
         excluded = set()
