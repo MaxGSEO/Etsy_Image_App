@@ -19,6 +19,8 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError, model
 
 import db
 import research
+from market.snapshot import RESEARCH_MEDIA_PREFIX
+from market.storage import SnapshotStore
 
 router = APIRouter(prefix="/api/listings")
 router.include_router(research.router)
@@ -186,6 +188,7 @@ class Offer(BaseModel):
 
 
 class Draft(Product):
+    market_snapshot_id: str | None = Field(default=None, max_length=80)
     buyer_photos: list[BuyerPhoto] = Field(default_factory=list, max_length=20)
     offer: Offer = Field(default_factory=Offer)
     simulation: bool = False
@@ -1154,6 +1157,13 @@ def save_draft(listing_id: UUID, draft: Draft):
         if prior.get("sku") == "TEST-ELEPHANT" and not prior.get("simulation"):
             raise HTTPException(409, "This reference is read-only. Make a rehearsal copy first.")
         draft.simulation = bool(prior.get("simulation") or draft.simulation or draft.sku == "TEST-ELEPHANT")
+        if "market_snapshot_id" not in draft.model_fields_set:
+            draft.market_snapshot_id = prior.get("market_snapshot_id")
+        if draft.market_snapshot_id is not None:
+            try:
+                SnapshotStore(db.DATA_DIR).load(draft.market_snapshot_id)
+            except (FileNotFoundError, ValueError):
+                raise HTTPException(422, "Select an available market snapshot.") from None
         body = draft.model_dump_json(exclude={"revision", "photo_ids", "buyer_photos"})
         if len(body) > 300000:
             raise HTTPException(413, "This draft exceeds 300,000 characters.")
@@ -1230,6 +1240,8 @@ def issue(group, field, message):
 
 
 def buyer_file(image_id, position=None):
+    if image_id and image_id.startswith(RESEARCH_MEDIA_PREFIX):
+        raise HTTPException(422, "Research media cannot be used in a buyer gallery.")
     if not photo_available(image_id):
         field = "buyer_photos" if position is None else f"buyer_photos.{position}"
         raise HTTPException(409, issue("images", field, "A listing photo is unavailable. Select it again."))
