@@ -28,13 +28,10 @@ getaddrinfo = socket.getaddrinfo
 socket.socket.connect = loopback_only(socket.socket.connect)
 socket.socket.connect_ex = loopback_only(socket.socket.connect_ex)
 socket.getaddrinfo = numeric_resolution
-os.environ["DOTENV_DISABLE"] = "1"
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+os.environ["POD_ENABLED"] = "1"
 for key in ("GEMINI_API_KEY", "SCRAPIER_API_KEY", "ERANK_ACCESS_TOKEN", "ERANK_VIA_CHATGPT",
             "ETSY_KEYSTRING", "ETSY_SHARED_SECRET", "ETSY_DRAFT_WRITES"):
     os.environ[key] = ""
 
 from app import app  # noqa: E402
-from pod import library, routes  # noqa: E402
-
-library.init()
-app.include_router(routes.router)

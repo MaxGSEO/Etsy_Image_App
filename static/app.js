@@ -517,20 +517,24 @@ async function submitRename(evt) {
 // --- View Mode & Tool Navigation ---
 function setViewMode(mode, targetTool = null) {
   const isListing = mode === 'listing';
+  const isPod = mode === 'pod';
   if (!isListing && state.viewMode === 'listing' && !listing.canLeave()) return;
   document.getElementById('modeBtnProducts').classList.remove('active');
   state.viewMode = mode;
+  document.getElementById('podWorkspace').classList.toggle('hidden', !isPod);
+  document.getElementById('podLabLink').classList.toggle('active', isPod);
+  if (isPod) podLab.open();
   const isGallery = mode === 'gallery';
-  document.body.classList.toggle('listing-mode', isListing);
+  document.body.classList.toggle('listing-mode', isListing || isPod);
   document.getElementById('listingWorkspace').classList.toggle('hidden', !isListing);
   document.getElementById('modeBtnListing').classList.toggle('active', isListing);
-  if (isListing || /^#(products|listing)(?:\/|$)/.test(location.hash)) {
-    history.replaceState(null, '', location.pathname + location.search + (isListing ? '#listing' : ''));
+  if (isListing || isPod || /^#(products|listing|pod)(?:\/|$)/.test(location.hash)) {
+    history.replaceState(null, '', '/' + location.search + (isListing ? '#listing' : isPod ? '#pod' : ''));
   }
-  el.editorWorkspace.classList.toggle('hidden', isGallery || isListing);
+  el.editorWorkspace.classList.toggle('hidden', isGallery || isListing || isPod);
   el.galleryWorkspace.classList.toggle('hidden', !isGallery);
 
-  if (isListing || isGallery) {
+  if (isListing || isGallery || isPod) {
     el.modeBtnCreate.classList.remove('active');
     el.modeBtnEdit.classList.remove('active');
     el.modeBtnGallery.classList.toggle('active', isGallery);
@@ -542,7 +546,7 @@ function setViewMode(mode, targetTool = null) {
 }
 
 function switchTool(toolName) {
-  if (state.viewMode === 'listing') return setViewMode('editor', toolName);
+  if (['listing', 'pod'].includes(state.viewMode)) return setViewMode('editor', toolName);
   state.viewMode = 'editor';
   state.activeTool = toolName;
   el.editorWorkspace.classList.remove('hidden');
@@ -1711,6 +1715,7 @@ document.querySelectorAll('.rail-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchTool(btn.dataset.tool));
 });
 
+document.getElementById('podLabLink').onclick = () => setViewMode('pod');
 el.modeBtnCreate.addEventListener('click', () => setViewMode('editor', 'generate'));
 el.modeBtnEdit.addEventListener('click', () => setViewMode('editor', 'select'));
 el.modeBtnGallery.addEventListener('click', () => setViewMode('gallery'));
@@ -2117,6 +2122,9 @@ el.btnDownload.addEventListener('click', () => {
 
 function openListingLocation() {
   const [view, step, draftId] = location.hash.slice(1).split('/');
+  if ((view === 'pod' || location.pathname === '/pod-lab') && !document.getElementById('podLabLink').hidden) {
+    return setViewMode('pod');
+  }
   if (!['listing','products'].includes(view)) return;
   const stage = view === 'products' ? 'photos' : ['copy','offer','review'].includes(step) ? step : 'facts';
   return listing.open(false, stage, draftId);

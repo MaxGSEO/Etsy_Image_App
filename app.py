@@ -33,7 +33,7 @@ TOKEN_FILE = BASE_DIR / "gemini_token.txt"
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 db.init_db()
-POD_ENABLED = os.getenv("POD_ENABLED", "0") == "1"
+POD_ENABLED = os.getenv("POD_ENABLED", "1") == "1"
 if POD_ENABLED:
     from pod import library as pod_library, routes as pod_routes
     pod_library.init()

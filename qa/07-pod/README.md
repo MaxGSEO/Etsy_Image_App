@@ -1,6 +1,31 @@
 # POD Lab integration and offline QA
 
-## Integration
+## POD-1 and POD-2 on the integrated Studio baseline
+
+The active Studio shell now includes POD Lab by default. Use the main navigation or `/#pod`. The legacy `/pod-lab` entry opens the same shell. Set `POD_ENABLED=0` and restart to hide the workspace and unmount its API. The historical integration patch below is obsolete.
+
+Explore searches saved market snapshots, current active eRank listing revisions and imported POD research. New US eRank searches use Studio's existing authenticated search and quota handling. They require explicit selection, persist the resulting snapshot and never automatically switch providers. The gardening example runs locally. In a blank workspace without eRank the example is the available starting point. The results are capped at 100 products per search and 30 per selection.
+
+The product grid uses recorded prices and review counts. It displays research-only previews when an eligible Etsy CDN URL exists. OCR uses Windows OCR on Windows or Tesseract in the Linux image. A browser that cannot read the preview can submit a local file. OCR output starts as uncertain. A missing transcript needs human review. The server discards uploaded artwork after reading it and retains its digest to block identical bytes from production. Style, audience and seasonal hints are English vocabulary matches and stored annotations. They do not measure demand or predict sales.
+
+A saved opportunity records the exact selected IDs, source references, buyer group, proposed test, keyword metrics and unique shop count. Reopening the sample uses its stored search. Developing concepts scopes the existing ideation flow to that selection. New additive tables are `pod_searches` and `pod_opportunities`. The simulated production handoff retains its existing restrictions.
+
+Local verification used isolated processes with `PYTHON_DOTENV_DISABLED=1` and disposable data directories. The shell browser smoke test starts from the homepage, selects three products from the gardening example, saves an opportunity, reloads, reopens the sample, creates concepts and switches to Gallery and back. Run it against the loopback server below. Screenshots are `run/evidence/pod-explore.png` and `run/evidence/pod-explore-mobile.png`. Windows OCR read ROOTS AT DAWN from a synthetic local PNG. The eRank adapter was tested with mocked results. Live provider coverage, browser permission to read real CDN previews, the Linux container build and production deployment remain unverified.
+
+```powershell
+$podPython = 'D:/Python/Etsy_image_App/.venv/Scripts/python.exe'
+$env:PYTHON_DOTENV_DISABLED = '1'
+$env:DATA_DIR = Join-Path (Get-Location) ('qa/07-pod/run/check-' + [guid]::NewGuid().ToString('N'))
+& $podPython -B -m unittest discover -s tests/pod -v
+& $podPython -B -m unittest discover -s tests/market -q
+& $podPython -B -m unittest discover -s tests/etsy -q
+& $podPython -B -m unittest -q test_listings
+node qa/07-pod/browser-smoke.mjs
+```
+
+The recorded run passed 9 POD, 21 market, 25 Etsy and 65 listing tests.
+
+## Historical integration at fff05e7
 
 The implementation lives in `pod/`, `static/pod.*` and `tests/pod/`. The coordinator owns the shared files. [studio-integration.patch](studio-integration.patch) contains the proposed app import and initialization, router mount, Docker copy and Studio navigation link. It passes `git apply --check` at the assigned baseline `fff05e78d93a2b57acca9838bc043e981880fcba`. Recheck those four integration points against the merged shell and use the coordinator's migration convention before applying the patch.
 

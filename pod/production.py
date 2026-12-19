@@ -135,7 +135,12 @@ def validate(template, artwork):
 
 
 def research_digests(conn):
-    return {
+    ocr_images = {row[0] for row in conn.execute("""
+        SELECT DISTINCT json_extract(item.value, '$.research_sha256')
+        FROM pod_searches, json_each(pod_searches.body, '$.products') AS item
+        WHERE json_extract(item.value, '$.research_sha256') IS NOT NULL
+    """)}
+    return ocr_images | {
         digest.casefold()
         for row in conn.execute("SELECT body FROM pod_scans")
         for media in json.loads(row["body"])["snapshot"]["media"]

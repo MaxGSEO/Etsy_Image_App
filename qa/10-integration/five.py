@@ -132,6 +132,8 @@ with sync_playwright() as pw:
             raise
         page.goto(URL)
         page.locator("#podLabLink").click()
+        page.locator('[data-panel="library"]').click()
+        page.locator('#library details').first.locator('summary').click()
         if width == 390:
             for case in ("garden", "overlap"):
                 page.locator('#import input').set_input_files(f"tests/pod/fixtures/{case}.json")

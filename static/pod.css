@@ -1,45 +1,75 @@
-* { box-sizing: border-box; }
-
-:root {
-  color-scheme: light;
-  font-family: system-ui, sans-serif;
-  --ink: #222c28;
-  --muted: #455951;
-  --line: #cbd5cf;
-  --surface: #fff;
-  --accent: #19634c;
+#podWorkspace {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  color-scheme: dark;
+  line-height: 1.5;
+  font-size: 15px;
+  overflow-wrap: anywhere;
 }
-body { margin: 0; background: #f3f5ef; color: var(--ink); overflow: auto; }
-[hidden] { display: none !important; }
-.masthead { background: #21382e; color: white; padding: 16px max(24px, calc((100vw - 1100px) / 2)); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.masthead a { color: inherit; }
-.masthead nav, .actions { display: flex; flex-wrap: wrap; gap: 12px; }
-main { display: block; max-width: 1148px; margin: 0 auto; padding: 30px 24px 64px; }
-h1 { font-size: clamp(2rem, 6vw, 3rem); margin: 0; }
-h2 { font-size: 1.45rem; margin: 0 0 20px; }
-p { margin: 8px 0; }
-section { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; margin: 20px 0; }
-summary, button { cursor: pointer; }
-details { margin-top: 14px; }
-summary { font-weight: 650; }
-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 12px 0; }
-.fields, .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; }
-label { display: grid; gap: 5px; font-weight: 600; font-size: .94rem; min-width: 0; }
-input, select, textarea, button { font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px; min-height: 40px; background: white; min-width: 0; }
-input[type="file"] { max-width: 100%; }
-textarea { min-height: 58px; resize: vertical; }
-button { font-weight: 650; padding-inline: 12px; }
-form > button, .actions button { color: white; background: var(--accent); border-color: var(--accent); }
-button:disabled { cursor: default; opacity: .52; }
-:focus-visible { outline: 3px solid #a7630b; outline-offset: 2px; }
-.check { display: flex; align-items: center; gap: 8px; }
-.wide { grid-column: 1 / -1; }
-fieldset { border: 0; padding: 0; min-inline-size: 0; }
-article { padding: 12px 0; overflow-wrap: anywhere; }
-article + article { border-top: 1px solid var(--line); }
-article h3 { margin: 0 0 6px; font-size: 1.06rem; }
-.cards article { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-.meta { color: var(--muted); }
-#notice { min-height: 1.5em; color: var(--accent); }
-#notice[data-error="true"] { color: #942622; }
-.concept-picker { max-width: 440px; }
+#podWorkspace .pod-inner { max-width: 1440px; margin: auto; padding: 24px 3% 60px; }
+#podWorkspace [hidden] { display: none !important; }
+#podWorkspace :is(.pod-heading, nav, .actions, form) {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+#podWorkspace .pod-heading { justify-content: space-between; margin-bottom: 22px; }
+#podWorkspace h1 { font-size: clamp(27px, 3vw, 38px); letter-spacing: -.035em; }
+#podWorkspace h2 { font-size: 21px; margin-bottom: 12px; }
+#podWorkspace h3 { font-size: 17px; }
+#podWorkspace p { margin: 6px 0; }
+#podWorkspace .meta { color: var(--text-muted); font-size: 14px; }
+#podWorkspace :is(summary, button) { cursor: pointer; }
+#podWorkspace details { margin-top: 12px; }
+#podWorkspace summary { color: var(--accent); font-weight: 550; }
+#podWorkspace form { align-items: end; margin: 14px 0; }
+#podWorkspace :is(.fields, .cards) {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 14px;
+}
+#podWorkspace label { display: grid; gap: 6px; font-weight: 500; font-size: 14px; min-width: 0; }
+#podWorkspace :is(input, select, textarea, button) {
+  font: inherit; color: inherit; border: 1px solid var(--border-strong); border-radius: 10px;
+  padding: 9px 12px; background: var(--glass); min-width: 0; max-width: 100%;
+}
+#podWorkspace option { background: var(--bg-warm); }
+#podWorkspace :is(input, select, textarea) { width: 100%; }
+#podWorkspace input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+#podWorkspace textarea { min-height: 70px; resize: vertical; }
+#podWorkspace button { font-weight: 550; font-size: 14px; }
+#podWorkspace button:hover { border-color: var(--accent); }
+#podWorkspace :is(form > button, .actions button, button[aria-pressed=true]) {
+  background: var(--accent); color: var(--accent-text); border-color: var(--accent);
+}
+#podWorkspace button:disabled { cursor: default; opacity: .48; }
+#podWorkspace :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#podWorkspace .check { display: flex; align-items: center; gap: 8px; }
+#podWorkspace .wide { grid-column: 1 / -1; }
+#podWorkspace fieldset { border: 0; min-inline-size: 0; }
+#podWorkspace article { padding: 16px 0; min-width: 0; }
+#podWorkspace article + article { border-top: 1px solid var(--border); }
+#podWorkspace :is(.cards article, aside, #startSearch) {
+  border: 1px solid var(--border); background: var(--glass); border-radius: 15px; padding: 18px;
+}
+#podWorkspace article:has(input:checked) { border-color: var(--accent); }
+#podWorkspace #notice { color: var(--accent); }
+#podWorkspace #notice[data-error=true] { color: #ffad96; }
+#podWorkspace .concept-picker { max-width: 480px; }
+#podWorkspace .pod-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(275px, 29%); gap: 22px; align-items: start; }
+#podWorkspace #podSearch { grid-template-columns: 2fr 1.5fr .6fr 1fr auto; }
+#podWorkspace #podSave, #podWorkspace article details { display: grid; gap: 10px; }
+#podWorkspace aside { position: sticky; top: 12px; }
+#podWorkspace #podMetrics { margin: 18px 0; }
+#podWorkspace #startSearch { margin-top: 22px; }
+#podWorkspace img { width: 100%; max-height: 240px; margin: 10px 0; object-fit: contain; }
+#podWorkspace a { color: var(--accent); }
+#podWorkspace .pod-tag { padding: 4px 9px; margin: 3px 5px 3px 0; font-size: 13px; }
+@media (max-width: 920px) {
+  #podWorkspace .pod-grid { grid-template-columns: 1fr; }
+  #podWorkspace #podSearch { grid-template-columns: 1fr 1fr; }
+  #podWorkspace aside { position: static; }
+}
+@media (max-width: 600px) {
+  .topbar .mode-switcher:has(#podLabLink:not([hidden])) { display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 12px; }
+  #podWorkspace #podSearch > :is(label:first-child, button) { grid-column: 1 / -1; }
+  #podWorkspace nav { gap: 6px; }
+  #podWorkspace nav button { padding: 6px 8px; }
+}

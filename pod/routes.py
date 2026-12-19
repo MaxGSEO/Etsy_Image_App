@@ -1,10 +1,11 @@
 """Mount inside Studio to inherit its password and same-origin checks."""
 
+import hashlib
 import json
 from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -12,7 +13,10 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 import db
-from . import concepts, library, production
+import research
+from market.snapshot import capture_snapshot
+from market.storage import SnapshotStore
+from . import concepts, explore, library, ocr, production
 
 router = APIRouter()
 api = APIRouter(prefix="/api/listings/pod")
@@ -31,7 +35,7 @@ def parse(model, payload):
 
 @router.get("/pod-lab", include_in_schema=False)
 def lab():
-    return FileResponse(STATIC / "pod.html", headers={"Cache-Control": "private, no-store"})
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "private, no-store"})
 
 
 @api.post("/scans")
@@ -113,6 +117,82 @@ def download(concept_id: UUID, version: int, payload: production.Production | No
 @api.post("/concepts/{concept_id}/{version}/handoff")
 def handoff(concept_id: UUID, version: int, payload: production.Production):
     return production.handoff(concept_id, version, payload)
+
+
+
+@api.post("/explore")
+async def explore_keyword(payload: explore.Search, request: Request):
+    warnings = []
+    if payload.source == "erank":
+        if payload.market != "US":
+            raise HTTPException(422, "Studio eRank search currently covers the US.")
+        evidence = await research.research(research.Search(seed=payload.keyword), request)
+        snapshot = capture_snapshot("erank-" + uuid4().hex, seed=payload.keyword, market="US",
+                                    locale="en-US", captured_at=db._now_iso(), evidence=evidence,
+                                    evidence_origin="POD keyword search")
+        await run_in_threadpool(SnapshotStore(db.DATA_DIR).save, snapshot)
+        sources = [(snapshot, [])]
+        warnings.extend(evidence.warnings)
+    elif payload.source == "example":
+        sample = json.loads(Path(__file__).with_name("example.json").read_text(encoding="utf-8"))
+        sources = [(sample["snapshot"], sample["occurrences"])]
+        warnings.append("Synthetic example. Excluded from market estimates.")
+    else:
+        sources = explore.saved_sources(warnings)
+    return await run_in_threadpool(explore.search, payload, sources, warnings)
+
+
+@api.get("/explore/{search_id}")
+def reopen_search(search_id: library.Identifier):
+    with closing(db.get_conn()) as conn:
+        return explore.lookup(conn, search_id)
+
+
+@api.get("/opportunities")
+def opportunities():
+    with closing(db.get_conn()) as conn:
+        return {"erank": research.status()["erank"],
+                "items": [json.loads(row["body"]) for row in conn.execute(
+                    "SELECT body FROM pod_opportunities ORDER BY rowid DESC")]}
+
+
+@api.post("/opportunities")
+def save_opportunity(payload: explore.Selection):
+    return explore.select(payload)
+
+
+@api.post("/artwork-review")
+def artwork_review(search_id: Annotated[library.Identifier, Form()],
+                   remote_id: Annotated[library.Identifier, Form()],
+                   mode: Annotated[Literal["ocr", "text-free", "transcript"], Form()],
+                   artwork: Annotated[UploadFile | None, File()] = None,
+                   transcript: Annotated[str, Form(max_length=200)] = ""):
+    with closing(db.get_conn()) as conn:
+        result = explore.lookup(conn, search_id)
+    item = next((row for row in result["products"] if row["remote_id"] == remote_id), None)
+    if not item or item["excluded"]:
+        raise HTTPException(422, "Select an eligible listing.")
+    if mode == "ocr":
+        if not artwork:
+            raise HTTPException(422, "Choose a local research image to read.")
+        data = artwork.file.read(8 * 1024 * 1024 + 1)
+        transcript = ocr.read(data)
+        item["research_sha256"] = hashlib.sha256(data).hexdigest()
+        if not transcript:
+            raise HTTPException(422, "No words detected. Review the artwork before marking it text-free.")
+    if mode == "transcript" and not transcript.strip():
+        raise HTTPException(422, "Enter the visible artwork wording.")
+    item["annotations"] = [row for row in item["annotations"] if not row["source"].startswith("artwork_")]
+    item["annotations"].append(dict(remote_id=remote_id, text=None if mode == "text-free" else transcript.strip(),
+                                    source="artwork_text_free" if mode == "text-free" else "artwork_ocr",
+                                    strength="uncertain" if mode == "ocr" else "direct", observed_at=db._now_iso(),
+                                    origin="Local OCR" if mode == "ocr" else "Seller artwork inspection",
+                                    product_type=item["product_type"], language="und", season="Unknown",
+                                    theme=result["query"]["keyword"]))
+    result["search_id"] = "search-" + uuid4().hex
+    with library.transaction() as conn:
+        conn.execute("INSERT INTO pod_searches VALUES (?,?)", (result["search_id"], library.canonical(result)))
+    return result
 
 
 router.include_router(api)

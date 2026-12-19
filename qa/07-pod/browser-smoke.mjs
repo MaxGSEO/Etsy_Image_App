@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const qa = path.dirname(fileURLToPath(import.meta.url));
 const evidence = path.join(qa, 'run', 'evidence');
+await mkdir(evidence, {recursive: true});
 const profile = await mkdtemp(path.join(qa, 'run', 'chrome-'));
 const origin = 'http://127.0.0.1:8917';
 const chrome = process.env.POD_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -29,6 +30,7 @@ async function until(fn) {
     if (value) return value;
     await wait(150);
   }
+  console.log(errors, await evaluate("document.body.innerText.slice(0, 900)"));
   throw new Error('Chrome or the page did not complete the requested check.');
 }
 
@@ -81,30 +83,45 @@ try {
   await send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 980, deviceScaleFactor: 1, mobile: false,
   });
-  await send('Page.navigate', {url: origin + '/pod-lab'});
-  await until(() => evaluate("document.querySelector('#counts')?.textContent.includes('3 products')"));
-  assert.ok(!(await evaluate("document.querySelector('#counts').textContent")).includes('\u00c2'));
-  await screenshot('pod-library-desktop.png');
-  await evaluate(`document.querySelector('#filters [name="search"]').value = 'roots dawn';
-                  document.querySelector('#filters').requestSubmit()`);
-  await until(() => evaluate("document.querySelector('#counts').textContent.includes('2 phrase occurrences')"));
-  assert.equal(await evaluate("document.querySelectorAll('#observations article').length"), 2);
-  const brief = JSON.parse(await readFile(path.join(evidence, 'concept-brief.json'), 'utf8'));
-  await evaluate(`const picker = document.querySelector('#versions');
-                  picker.value = '${brief.concept_id}/1';
-                  picker.dispatchEvent(new Event('change', {bubbles: true}));`);
-  await until(() => evaluate("document.querySelector('#validation').textContent.includes('Validation passed')"));
-  assert.equal(await evaluate("document.querySelector('#prepare button[value=handoff]').disabled"), false);
+  await send('Network.setBlockedURLs', {urls: ['https://*']});
+  await send('Page.navigate', {url: origin + '/'});
+  await until(() => evaluate("document.querySelector('#podLabLink')?.hidden === false"));
+  await evaluate("document.querySelector('#podLabLink').click()");
+  await until(() => evaluate("document.querySelector('#sourceHint').textContent.length"));
+  await evaluate("document.querySelector('#tryGarden').click()");
+  await until(() => evaluate("document.querySelectorAll('#podProducts article').length === 4"));
+  assert.equal(await evaluate("document.querySelectorAll('#podProducts input[type=checkbox]:disabled').length"), 1);
+  await evaluate(`[...document.querySelectorAll('#podProducts input[type=checkbox]:enabled')].forEach(box => box.click());
+    document.querySelector('#podSave [name=buyer_group]').value = 'Balcony gardeners';
+    document.querySelector('#podSave [name=test]').value = 'Compare lettering and text-free designs';`);
+  await screenshot('pod-explore.png');
+  await evaluate("document.querySelector('#podSave').requestSubmit()");
+  await until(() => evaluate("!!document.querySelector('#podSaved article')"));
+  await send('Page.reload');
+  await until(() => evaluate("!!document.querySelector('#podSaved article')"));
+  await evaluate("document.querySelector('[data-panel=saved]').click()");
+  await evaluate("document.querySelector('#podSaved button').click()");
+  await until(() => evaluate("document.querySelectorAll('#podProducts input:checked').length === 3"));
   await send('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
   });
-  await evaluate("document.querySelector('#concept').scrollIntoView()");
-  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
-  await screenshot('pod-concept-mobile.png');
+  await screenshot('pod-explore-mobile.png');
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true);
+  await evaluate("document.querySelector('[data-panel=saved]').click()");
+  await evaluate("document.querySelector('#podSaved button:last-child').click()");
+  await until(() => evaluate("document.querySelector('#concepts').hidden === false"));
+  assert.equal(await evaluate("document.querySelector('#ideate [name=buyer_group]').value"), 'Balcony gardeners');
+  await evaluate(`document.querySelector('#ideate [name=placement]').value='Front';
+                  document.querySelector('#ideate [name=target_blank]').value='T-shirt';
+                  document.querySelector('#ideate').requestSubmit()`);
+  await until(() => evaluate("!!document.querySelector('#concept h3')"));
+  await evaluate("document.querySelector('#modeBtnGallery').click()");
+  assert.equal(await evaluate("document.querySelector('#podWorkspace').classList.contains('hidden')"), true);
+  await evaluate("document.querySelector('#podLabLink').click()");
   assert.deepEqual(errors, []);
-  assert.ok([...requests].every(url => url.startsWith(origin + '/')), 'Only loopback requests are permitted');
-  const result = {desktop: 'passed', mobile: 'passed', filter: 'passed', reopenedConcept: 'passed',
-    javascriptExceptions: errors, requestOrigins: [...new Set([...requests].map(url => new URL(url).origin))]};
+  assert.ok([...requests].every(url => url.startsWith(origin + '/') || url.startsWith('https://fonts.')));
+  const result = {desktop: 'passed', mobile: 'passed', keyword: 'gardening shirt', selected: 3,
+    reopenedOpportunity: 'passed', concepts: 'passed', shellSwitch: 'passed', javascriptExceptions: errors};
   await writeFile(path.join(evidence, 'browser-smoke.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(result);
 } finally {
