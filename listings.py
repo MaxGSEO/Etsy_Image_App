@@ -921,6 +921,15 @@ Return all fields. When target is one field, revise that field and leave the oth
         if not req.facts.strip():
             raise HTTPException(409, "Confirm the product facts before final editing.")
         measured_review = req.accepted_review is not None
+        portfolio = req.accepted_review.portfolio if measured_review else None
+        # Protect an unchanged V8 selection through copy edits. Only an evidence
+        # rejection of a tag allows the repair pass to propose replacements.
+        disputed = str((correction or {}).get("issue", "")).removeprefix(
+            "Check seller evidence for ").removesuffix(". Draft unchanged.").split(", ")
+        preserve_selection = (portfolio and portfolio.scoring_version == "V8"
+            and portfolio.selected == "Optimizer" and len(req.current.tags) == 13
+            and set(req.current.tags) == set(portfolio.optimized)
+            and not set(req.current.tags).intersection(disputed))
         candidates = editorial_candidates(req) if measured_review else {}
         rows = req.evidence.measurements()
         data = {"facts":req.facts.splitlines(), "draft":req.current.model_dump(),
@@ -958,6 +967,11 @@ Return exactly 13 distinct natural English Etsy tags, each at most 20 characters
 Use only confirmed facts, varied buyer intents and accurate synonyms. Avoid duplicate
 word orders and unsupported claims. No search metrics are available. Never imply verification.
 Summarize edits for the seller. Keep private questions in questions only.
+"""
+        elif preserve_selection:
+            prompt += """The seller accepted the V8 optimized portfolio. Copy all 13 current
+tags exactly and edit only the title and sections. Each physical claim must be explicitly
+supported by cited facts. Do not infer packaging or quantities from singular nouns.
 """
         elif req.evidence.previous_sets or req.evidence.history:
             prompt += """Decision 2 has already compared complete portfolios. Keep the selected
@@ -1234,6 +1248,8 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             checked_sections(proposal, req.facts)
             checked_sections(ModularDescription(sections=[DescriptionSection(section="Opening",
                 text=proposal.title, sources=proposal.title_sources)],questions=[]),req.facts)
+            if preserve_selection:
+                proposal.tags = list(req.current.tags)
             tags = [research.phrase_key(t) for t in proposal.tags]
             if not {research.phrase_key(t) for t in req.locked_tags} <= set(tags):
                 raise HTTPException(409, "Keep every locked tag or review its evidence in Keyword Manager.")
@@ -1244,7 +1260,6 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             missing = {candidates[t].intent for t in previous & candidates.keys()} - {c.intent for c in selected}
             if missing:
                 raise HTTPException(409, "Restore missing search intents: " + ", ".join(sorted(missing)) + ". Draft unchanged.")
-            portfolio = req.accepted_review.portfolio if measured_review else None
             if portfolio and portfolio.baseline and previous != set(tags):
                 baseline = portfolio.sets.get(portfolio.baseline, [])
                 if (len(set(baseline)) == 13 and set(baseline) <= candidates.keys()

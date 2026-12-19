@@ -591,6 +591,13 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(generate(sections=[dict(opening,text="The left leg moves.")]).status_code,409)
             self.assertEqual(generate(tags=tags[:-1]+["unknown"]).status_code,409)
             self.assertEqual(generate(tags=tags[:-1]+[tags[0]]).status_code,409)
+            req["accepted_review"]["portfolio"]=dict(scoring_version="V8",selected="Optimizer",
+                optimized=tags,sets={},winners={},scores={},votes=[])
+            preserved=generate(tags=tags[:-1]+["unrequested"])
+            self.assertEqual(preserved.json()["tags"],tags)
+            req["accepted_review"]["portfolio"]["optimized"]=tags[:-1]+["edited"]
+            self.assertEqual(generate(tags=tags[:-1]+["unknown"]).status_code,409)
+            req["accepted_review"]["portfolio"]["optimized"]=tags
             ai.decisions.create.return_value.answers["tag0"].choice="no"
             self.assertEqual(generate().status_code,409)
             del ai.decisions.create.return_value.answers["tag0"]
