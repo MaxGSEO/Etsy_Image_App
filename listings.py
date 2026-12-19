@@ -173,7 +173,33 @@ class BuyerPhoto(BaseModel):
     original: bool = False
 
 
+EtsyID = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,18}$")]
+
+
+class EtsyChoice(BaseModel):
+    id: EtsyID
+    label: str = Field(min_length=1, max_length=450)
+
+
+class EtsyAttribute(EtsyChoice):
+    values: list[EtsyChoice] = Field(min_length=1, max_length=20)
+    scale_id: EtsyID | None = None
+
+
+class EtsyProfiles(BaseModel):
+    shop: EtsyID
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    language: str = Field(pattern=r"^[a-z]{2}(?:-[A-Za-z]{2})?$")
+    category: EtsyChoice
+    shipping: EtsyChoice
+    processing: EtsyChoice
+    returns: EtsyChoice
+    partners: list[EtsyChoice] = Field(default_factory=list, max_length=20)
+    attributes: list[EtsyAttribute] = Field(default_factory=list, max_length=50)
+
+
 class Offer(BaseModel):
+    etsy: EtsyProfiles | None = None
     price: str = Field(default="", pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,2})?)?$")
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     quantity: str = Field(default="", pattern=r"^(?:0|[1-9][0-9]{0,5})?$")
@@ -1248,7 +1274,7 @@ def buyer_file(image_id, position=None):
     return db.OUTPUTS_DIR / image_id
 
 
-def draft_blockers(draft):
+def draft_blockers(draft, *, allow_zero=False):
     offer = draft.get("offer", {})
     photos = draft.get("buyer_photos", [])
     issues = []
@@ -1271,8 +1297,10 @@ def draft_blockers(draft):
                         ("category", "category"), ("shipping", "shipping profile"),
                         ("processing", "processing profile"), ("returns", "return policy"),
                         ("maker", "maker"), ("made", "production date"), ("renewal", "renewal")):
+        if name in {"category", "shipping", "processing", "returns"} and (offer.get("etsy") or {}).get(name):
+            continue
         value = str(offer.get(name, "")).strip()
-        if not value or (name == "quantity" and value == "0") or (name == "price" and not value.replace(".", "").strip("0")):
+        if not value or (name == "quantity" and value == "0" and not allow_zero) or (name == "price" and not value.replace(".", "").strip("0")):
             issues.append(issue("offer", f"offer.{name}", "Check " + label + "."))
     for name in ("title", "description"):
         if not draft.get("fields", {}).get(name, "").strip():
@@ -1282,15 +1310,15 @@ def draft_blockers(draft):
     return issues
 
 
-def checked_revision(listing_id, revision):
+def checked_revision(listing_id, revision, *, allow_zero=False):
     draft = get_draft(listing_id)
     if draft["revision"] != revision:
         raise HTTPException(409, "The draft changed. Reload the latest revision.")
-    return draft, draft_blockers(draft)
+    return draft, draft_blockers(draft, allow_zero=allow_zero)
 
 
-def inspect_revision(listing_id, revision):
-    draft, issues = checked_revision(listing_id, revision)
+def inspect_revision(listing_id, revision, *, allow_zero=False):
+    draft, issues = checked_revision(listing_id, revision, allow_zero=allow_zero)
     return draft, [problem["message"] for problem in issues]
 
 
@@ -1325,6 +1353,13 @@ def pack(listing_id: UUID, revision: int):
         z.writestr("listing.txt", "\n\n".join([fields["title"], ", ".join(fields["tags"]), fields["description"]]))
         csvfile = io.StringIO()
         offer = {"sku": draft.get("sku", ""), **draft.get("offer", {})}
+        profile = offer.pop("etsy", None)
+        if profile:
+            for name in ("category", "shipping", "processing", "returns"):
+                offer[name] = profile[name]["label"]
+                offer["etsy_" + name + "_id"] = profile[name]["id"]
+            offer["etsy_shop"] = profile["shop"]
+            offer["etsy_language"] = profile["language"]
         writer = csv.writer(csvfile)
         writer.writerow(offer.keys())
         writer.writerow("'" + str(v) if str(v).lstrip().startswith(("=", "+", "-", "@")) else v for v in offer.values())

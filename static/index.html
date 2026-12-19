@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
-  <link rel="stylesheet" href="/static/listing.css?v=catalog-1" />
+  <link rel="stylesheet" href="/static/listing.css?v=studio-integrated-1" />
 </head>
 <body>
   <div class="ambient-bg"></div>
@@ -627,20 +627,31 @@
           <button data-step="copy" class="primary-btn">Continue to listing copy →</button></div>
         </section>
         <section id="lsOffer">
-          <h1>Offer</h1><p id="lsOfferProduct"></p><p>Physical item · Single SKU · Enter the shop’s existing profile names.</p>
+          <h1>Offer</h1><p id="lsOfferProduct"></p><p>Physical item · Single SKU</p>
           <button class="ghost-btn" id="lsDemo">Use sample offer for rehearsal</button>
           <button class="ghost-btn" hidden id="lsProfiles">Load Etsy profile choices</button>
-          <p id="lsProfilesInfo" hidden>Choose values from the suggestions. Use i_did or collective and 2020_2026 or made_to_order.</p>
+          <fieldset id="lsEtsyProfiles" hidden>
+            <legend>Etsy shop profiles</legend>
+            <p id="lsProfilesInfo" role="status"></p>
+            <div class="ls-inputs">
+              <label>Taxonomy <select id="lsEtsyCategory"></select></label>
+              <label>Shipping <select id="lsEtsyShipping"></select></label>
+              <label>Processing <select id="lsEtsyProcessing"></select></label>
+              <label>Returns <select id="lsEtsyReturns"></select></label>
+            </div>
+            <p id="lsEtsyPartners"></p>
+            <div id="lsEtsyAttributes" class="ls-inputs"></div>
+          </fieldset>
           <div class="ls-inputs">
           <label>Price<input name="price" inputmode="decimal" placeholder="0.00"></label>
           <label>Currency<input name="currency" maxlength="3"></label>
           <label>Quantity<input name="quantity" inputmode="numeric"></label>
-          <label>Category<input name="category" maxlength="450"></label>
+          <label data-etsy-manual>Category<input name="category" maxlength="450"></label>
           <label>Who made it?<input name="maker" maxlength="80"></label>
           <label>When was it made?<input name="made" maxlength="80"></label>
-          <label>Shipping profile<input name="shipping" maxlength="160"></label>
-          <label>Processing profile<input name="processing" maxlength="100"></label>
-          <label>Return policy<input name="returns" maxlength="100"></label>
+          <label data-etsy-manual>Shipping profile<input name="shipping" maxlength="160"></label>
+          <label data-etsy-manual>Processing profile<input name="processing" maxlength="100"></label>
+          <label data-etsy-manual>Return policy<input name="returns" maxlength="100"></label>
           <label>Renewal<select name="renewal"><option value="">Choose…</option><option>Manual</option><option>Automatic</option></select></label>
           </div>
           <div class="ls-next"><button class="ghost-btn" data-step="copy">Back to copy</button><button class="primary-btn" data-step="review">Review draft →</button></div>
@@ -663,7 +674,15 @@
           <label><input type="checkbox" id="lsReviewed"> I reviewed the confirmed facts, what ships, the copy and my rights to these photos.</label>
           <div class="ls-next"><button id="lsPack" class="ghost-btn">Download ZIP</button>
           <button id="lsRehearse" class="primary-btn">Simulate Etsy draft</button></div>
-          <button class="primary-btn" id="lsSendDraft" hidden>Create private Etsy draft</button>
+          <div class="ls-row">
+            <button class="ghost-btn" id="lsInspectDraft" hidden>Check Etsy draft</button>
+            <button class="primary-btn" id="lsSendDraft" hidden>Review Etsy draft action</button>
+          </div>
+          <fieldset id="lsEtsyCandidateReview" hidden>
+            <legend>Identify the existing Etsy draft</legend>
+            <label>Reviewed draft ID <select id="lsEtsyCandidate"></select></label>
+            <button type="button" class="ghost-btn" id="lsBindDraft">Bind reviewed draft</button>
+          </fieldset>
           <p id="lsReceipt" role="status"></p>
         </section>
         <section class="ls-product" aria-label="Product and references">
@@ -925,7 +944,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/listing.js?v=catalog-1"></script>
-  <script src="/static/app.js?v=catalog-1"></script>
+  <script src="/static/listing.js?v=studio-integrated-1"></script>
+  <script src="/static/app.js?v=studio-integrated-1"></script>
 </body>
 </html>

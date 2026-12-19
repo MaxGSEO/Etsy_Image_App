@@ -332,3 +332,14 @@
   #listingWorkspace #lsStatus { margin-left:0; }
   .ls-conflict-columns { grid-template-columns:minmax(0,1fr); }
 }
+#lsEtsyProfiles, #lsEtsyCandidateReview {
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  margin: 16px 0;
+  padding: 14px;
+  min-width: 0;
+}
+#lsEtsyProfiles[hidden], #lsEtsyCandidateReview[hidden], #lsOffer [data-etsy-manual][hidden],
+#lsOffer datalist[hidden] { display: none; }
+#lsEtsyProfiles .ls-inputs { margin-top: 12px; }
+#lsGrid #lsReceipt[data-verified="false"] { color: inherit; background: var(--glass); }

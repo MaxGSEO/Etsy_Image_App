@@ -1,0 +1,88 @@
+--- a/db.py
++++ b/db.py
+@@ -102,6 +102,21 @@
+                 sku TEXT NOT NULL, remote_id TEXT, status TEXT NOT NULL, started_at TEXT NOT NULL,
+                 PRIMARY KEY(shop,id), UNIQUE(shop,sku)
+             );
++            CREATE UNIQUE INDEX IF NOT EXISTS idx_etsy_attempts_remote
++                ON etsy_attempts(shop,remote_id) WHERE remote_id IS NOT NULL;
++            CREATE TABLE IF NOT EXISTS etsy_operations (
++                shop TEXT NOT NULL, id TEXT NOT NULL, operation_id TEXT NOT NULL,
++                actor TEXT NOT NULL, revision INTEGER NOT NULL, digest TEXT NOT NULL,
++                action TEXT NOT NULL, started_at TEXT NOT NULL, checked_at TEXT,
++                status TEXT NOT NULL, journal TEXT NOT NULL,
++                lease TEXT, lease_until REAL NOT NULL, retry_at REAL,
++                PRIMARY KEY (shop,operation_id),
++                FOREIGN KEY (shop,id) REFERENCES etsy_attempts(shop,id),
++                FOREIGN KEY (id,revision) REFERENCES listing_versions(id,revision)
++            );
++            CREATE INDEX IF NOT EXISTS idx_etsy_operations_product ON etsy_operations(shop,id);
++            CREATE UNIQUE INDEX IF NOT EXISTS idx_etsy_operations_open
++                ON etsy_operations(shop,id) WHERE status <> 'verified';
+             CREATE TABLE IF NOT EXISTS buyer_photos (
+                 id TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL,
+                 image_id TEXT REFERENCES images(id) ON UPDATE CASCADE ON DELETE SET NULL,
+--- a/listings.py
++++ b/listings.py
+@@ -170,10 +170,36 @@
+     original: bool = False
+ 
+ 
++EtsyID = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,18}$")]
++
++
++class EtsyChoice(BaseModel):
++    id: EtsyID
++    label: str = Field(min_length=1, max_length=450)
++
++
++class EtsyAttribute(EtsyChoice):
++    values: list[EtsyChoice] = Field(min_length=1, max_length=20)
++    scale_id: EtsyID | None = None
++
++
++class EtsyProfiles(BaseModel):
++    shop: EtsyID
++    currency: str = Field(pattern=r"^[A-Z]{3}$")
++    language: str = Field(pattern=r"^[a-z]{2}(?:-[A-Za-z]{2})?$")
++    category: EtsyChoice
++    shipping: EtsyChoice
++    processing: EtsyChoice
++    returns: EtsyChoice
++    partners: list[EtsyChoice] = Field(default_factory=list, max_length=20)
++    attributes: list[EtsyAttribute] = Field(default_factory=list, max_length=50)
++
++
+ class Offer(BaseModel):
++    etsy: EtsyProfiles | None = None
+     price: str = Field(default="", pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,2})?)?$")
+     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
+-    quantity: str = Field(default="", pattern=r"^(?:[1-9][0-9]{0,5})?$")
++    quantity: str = Field(default="", pattern=r"^(?:0|[1-9][0-9]{0,5})?$")
+     category: str = Field(default="", max_length=450)
+     shipping: str = Field(default="", max_length=160)
+     processing: str = Field(default="", max_length=100)
+@@ -1182,7 +1208,8 @@
+     issues = []
+     for name in ("price", "currency", "quantity", "category", "shipping", "processing",
+                  "returns", "maker", "made", "renewal"):
+-        if not offer.get(name, "").strip() or (name == "price" and float(offer[name]) <= 0):
++        selected = name in {"category", "shipping", "processing", "returns"} and (offer.get("etsy") or {}).get(name)
++        if not selected and (not offer.get(name, "").strip() or (name == "price" and float(offer[name]) <= 0)):
+             issues.append("Check " + name + ".")
+     for name in ("title", "description"):
+         if not draft["fields"][name].strip():
+@@ -1229,6 +1256,13 @@
+         z.writestr("listing.txt", "\n\n".join([fields["title"], ", ".join(fields["tags"]), fields["description"]]))
+         csvfile = io.StringIO()
+         offer = {"sku": draft.get("sku", ""), **draft.get("offer", {})}
++        profile = offer.pop("etsy", None)
++        if profile:
++            for name in ("category", "shipping", "processing", "returns"):
++                offer[name] = profile[name]["label"]
++                offer["etsy_" + name + "_id"] = profile[name]["id"]
++            offer["etsy_shop"] = profile["shop"]
++            offer["etsy_language"] = profile["language"]
+         writer = csv.writer(csvfile)
+         writer.writerow(offer.keys())
+         writer.writerow("'" + str(v) if str(v).lstrip().startswith(("=", "+", "-", "@")) else v for v in offer.values())

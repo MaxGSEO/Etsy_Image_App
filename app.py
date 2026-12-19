@@ -105,6 +105,14 @@ async def auth_middleware(request: Request, call_next):
     return RedirectResponse(url="/login", status_code=302)
 
 
+@app.middleware("http")
+async def etsy_response_privacy(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/etsy/"):
+        response.headers.update(etsy_drafts.SAFE_HEADERS)
+    return response
+
+
 LOGIN_PAGE_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -196,9 +204,10 @@ def login_submit(req: LoginRequest):
 
 @app.post("/api/auth/logout")
 def logout_submit(request: Request):
-    etsy_drafts.sessions.pop(request.cookies.get(etsy_drafts.COOKIE), None)
+    etsy_drafts.forget(request.cookies.get(etsy_drafts.COOKIE), request.cookies.get(etsy_drafts.PENDING_COOKIE))
     resp = JSONResponse({"ok": True})
-    resp.delete_cookie(etsy_drafts.COOKIE, secure=True, httponly=True)
+    resp.delete_cookie(etsy_drafts.COOKIE, secure=True, httponly=True, samesite="lax")
+    resp.delete_cookie(etsy_drafts.PENDING_COOKIE, secure=True, httponly=True, samesite="lax")
     resp.delete_cookie(AUTH_COOKIE_NAME)
     return resp
 

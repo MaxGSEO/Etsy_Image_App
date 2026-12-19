@@ -1,5 +1,6 @@
 """Exercise POD from the Studio HTTP boundary with an isolated database."""
 
+from fastapi import HTTPException
 import gc
 import hashlib
 import io
@@ -245,12 +246,8 @@ class PodTest(unittest.TestCase):
         self.assertEqual(draft["photo_ids"], [])
         self.assertEqual([photo["image_id"] for photo in draft["buyer_photos"]], [mockup])
         self.assertEqual(self.value(self.client.get(path))["handoffs"][0]["production"]["unit_cost"], "9.75")
-        with (patch.object(self.app.etsy_drafts, "owner", return_value={
-                   "shop": "123", "token": "offline", "scopes": self.app.etsy_drafts.SCOPES}),
-              patch.object(self.app.etsy_drafts, "writing", return_value=True),
-              patch.object(self.app.etsy_drafts, "serialize", side_effect=AssertionError("Seller serializer reached")),
-              patch.object(self.app.etsy_drafts, "call", side_effect=AssertionError("Etsy reached"))):
-            response = self.client.post("/api/etsy/" + transfer["id"] + "/draft",
-                                        json={"revision": 1, "confirm_draft": True, "confirm_shop": "123"})
-        self.assertEqual(response.status_code, 409)
-        self.assertIn("simulated", response.json()["detail"])
+        with patch.object(self.app.etsy_drafts, "call", side_effect=AssertionError("Etsy reached")):
+            with self.assertRaises(HTTPException) as blocked:
+                self.app.etsy_drafts.make_desired(uuid.UUID(transfer["id"]), 1, {})
+        self.assertEqual(blocked.exception.status_code, 409)
+        self.assertIn("simulated", blocked.exception.detail)

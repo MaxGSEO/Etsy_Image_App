@@ -112,6 +112,7 @@ const listing = (() => {
     }
     $('Reviewed').checked = false;
     showSavedReceipt();
+    $('EtsyCandidateReview').hidden = true;
     dirty = true;
     status();
   }
@@ -560,61 +561,205 @@ const listing = (() => {
       (evidence.date ? ' · ' + evidence.date : '') + (stale ? ' · Check research against edited facts' : '');
   }
 
-  let etsy = {};
+  let etsy = {}, savedEtsy = null, etsyOptions = null, candidateReview = null;
+  const profileNames = {category:'Category', shipping:'Shipping', processing:'Processing', returns:'Returns'};
+
   async function sellerRequest(path, data) {
-    const res = await fetch('/api/etsy/' + path, data ? {
-      method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
-    } : {cache:'no-store'});
+    const res = await fetch('/api/etsy/' + path, data === undefined ? {cache:'no-store'} : {
+      method:'POST', cache:'no-store',
+      headers:{'Content-Type':'application/json', 'X-Etsy-CSRF':etsy.csrf || ''},
+      body:JSON.stringify(data),
+    });
     const result = await res.json();
     if (!res.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Check Etsy access.');
     return result;
   }
+
   async function refreshEtsy() {
     try { etsy = await sellerRequest('status'); } catch { etsy = {}; }
     $('EtsyState').textContent = etsy.connected ?
-      etsy.name+' · '+etsy.shop+(etsy.writable ? ' · Private drafts only' : ' · Read only') :
-      etsy.configured ? 'Owner sign-in required' : 'Disconnected · Studio drafts, rehearsal and manual export only.';
-    $('EtsyConnect').hidden = !etsy.configured || etsy.connected;
+      [etsy.name, 'Shop ' + etsy.shop, etsy.language, etsy.currency,
+        etsy.writable ? 'Simulated private drafts' : 'Read only', 'Checked ' + etsy.checked_at].join(' · ') :
+      etsy.configured ? 'Owner sign-in required for the Etsy rehearsal.' : 'Etsy shop access is disabled.';
+    $('EtsyConnect').hidden = !etsy.configured || (etsy.connected && etsy.writable);
     $('EtsyDisconnect').hidden = $('Profiles').hidden = !etsy.connected;
+    if (!etsy.connected) {
+      clearProfilePicker();
+      $('EtsyCandidateReview').hidden = true;
+    }
     if (initialized) preview();
   }
+
+  function clearProfilePicker() {
+    etsyOptions = null;
+    $('EtsyProfiles').hidden = true;
+    for (const label of $('Offer').querySelectorAll('[data-etsy-manual]')) label.hidden = false;
+    $('EtsyAttributes').replaceChildren();
+  }
+
+  function currentProfile() {
+    if (!etsyOptions) return savedEtsy;
+    const result = Object.fromEntries(['shop','language','currency'].map(k => [k, etsyOptions[k]]));
+    for (const [key, label] of Object.entries(profileNames)) {
+      const selected = $('Etsy' + label).value;
+      if (!selected) return null;
+      result[key] = {id:selected, label:etsyOptions[key][selected]};
+    }
+    result.attributes = [...$('EtsyAttributes').querySelectorAll('select')].flatMap(select => {
+      const values = [...select.selectedOptions].filter(o => o.value);
+      if (!values.length) return [];
+      const scales = new Set(values.map(o => o.dataset.scale || ''));
+      if (scales.size > 1) throw new Error('Choose attribute values on one scale.');
+      return [{id:select.dataset.property, label:select.dataset.label,
+        scale_id:values[0].dataset.scale || null, values:values.map(o => ({id:o.value,label:o.text}))}];
+    });
+    result.partners = savedEtsy?.partners || [];
+    return result;
+  }
+
+  function showProfiles(data, previous) {
+    etsyOptions = data;
+    $('EtsyProfiles').hidden = false;
+    for (const label of $('Offer').querySelectorAll('[data-etsy-manual]')) label.hidden = true;
+    $('ProfilesInfo').textContent = [etsy.name, data.language, data.currency, 'Checked ' + data.checked_at].join(' · ');
+    for (const [key, label] of Object.entries(profileNames)) {
+      const select = $('Etsy' + label);
+      const wanted = previous?.shop === data.shop ? previous?.[key]?.id || '' : '';
+      options(select, [['Choose ' + label.toLowerCase(),''], ...Object.entries(data[key]).map(([id,text]) => [text,id])]);
+      select.value = data[key][wanted] ? wanted : '';
+    }
+    const partners = Object.values(data.partners);
+    $('EtsyPartners').textContent = partners.length ?
+      'Production partner choices require manual Etsy review. ' + partners.join(', ') : '';
+    const controls = [];
+    for (const [property, schema] of Object.entries(data.properties)) {
+      const label = document.createElement('label');
+      const select = document.createElement('select');
+      select.dataset.property = property;
+      select.dataset.label = schema.label;
+      select.multiple = schema.multiple;
+      select.required = schema.required;
+      select.disabled = !schema.attribute || !Object.keys(schema.values).length;
+      label.textContent = schema.label + (schema.required ? ' (required)' : '') +
+        (select.disabled ? ' · Requires manual review' : '');
+      const saved = previous?.category?.id === $('EtsyCategory').value ?
+        previous.attributes?.find(row => row.id === property)?.values || [] : [];
+      if (!select.multiple) select.add(new Option('Choose…',''));
+      for (const [id, value] of Object.entries(schema.values)) {
+        const option = new Option(value.label, id);
+        option.dataset.scale = value.scale_id || '';
+        option.selected = saved.some(row => row.id === id);
+        select.add(option);
+      }
+      label.append(select);
+      controls.push(label);
+    }
+    $('EtsyAttributes').replaceChildren(...controls);
+  }
+
   $('EtsyDisconnect').onclick = async () => {
     try { await sellerRequest('disconnect',{}); await refreshEtsy(); }
     catch (err) { $('EtsyState').textContent = err.message; }
   };
-  $('Profiles').onclick = () => run('Loading shop settings…', async () => {
-    const data = await sellerRequest('profiles',{});
-    for (const field of ['category','shipping','processing','returns','maker','made']) {
-      const input = offerInputs.find(e => e.name === field);
+  $('Profiles').onclick = () => run('Loading Etsy profiles…', async () => {
+    const previous = currentProfile();
+    const category = previous?.shop === etsy.shop ? previous.category.id : null;
+    let data = await sellerRequest('profiles', {});
+    if (category && data.category[category]) data = await sellerRequest('profiles',{category});
+    showProfiles(data, previous);
+    const suggested = {maker:['i_did','collective'], made:['2020_2026','made_to_order']};
+    for (const [field, values] of Object.entries(suggested)) {
+      const input = offerInputs.find(el => el.name === field);
       const list = input.list || document.createElement('datalist');
       list.id = 'etsy-' + field;
-      const values = field === 'maker' ? ['i_did','collective'] : field === 'made' ?
-        ['2020_2026','made_to_order'] : Object.entries(data[field]).map(([k,v]) => k+' · '+v);
-      list.replaceChildren(...values.map(v => new Option(v,v)));
+      list.hidden = true;
+      list.replaceChildren(...values.map(value => new Option(value,value)));
       input.after(list);
       input.setAttribute('list',list.id);
     }
-    $('ProfilesInfo').hidden = false;
-    $('ProfilesInfo').textContent = 'Select exact suggestions for '+etsy.name+' · '+data.currency+' · '+data.languages.join(', ')+'. SKU stays in Studio. Complete additional attributes in Etsy.';
   });
+  $('EtsyCategory').onchange = () => run('Checking Etsy attributes…', async () => {
+    const category = $('EtsyCategory').value || null;
+    const data = await sellerRequest('profiles', {category});
+    const current = {shop:etsy.shop, category:{id:category}};
+    for (const [key, label] of Object.entries(profileNames)) current[key] = {id:$('Etsy' + label).value};
+    showProfiles(data, current);
+    preview();
+  });
+
+  function showReceipt(receipt) {
+    candidateReview = receipt.candidates?.length ? {id, revision:receipt.revision} : null;
+    $('EtsyCandidateReview').hidden = !candidateReview;
+    if (candidateReview) options($('EtsyCandidate'), [['Choose a reviewed ID',''],
+      ...receipt.candidates.map(candidate => [candidate,candidate])]);
+    const pieces = receipt.status ? [receipt.status.replaceAll('_',' '), 'v' + receipt.revision] : [];
+    if (receipt.remote_id) pieces.push('Etsy ID ' + receipt.remote_id);
+    if (receipt.checked_at) pieces.push('Last verified v' + receipt.verified_revision + ' at ' + receipt.checked_at);
+    if (receipt.observed_at) pieces.push('Checked ' + receipt.observed_at);
+    if (receipt.differences?.length) pieces.push('Changes: ' + receipt.differences.join(', '));
+    if (receipt.candidates?.length) pieces.push('Possible matches: ' + receipt.candidates.join(', '));
+    if (receipt.next_eligible_at) pieces.push('Check again after ' + receipt.next_eligible_at);
+    if (receipt.reason) pieces.push(receipt.reason);
+    if (receipt.next_action === 'manual_review') pieces.push('Manual review required.');
+    if (receipt.resume_possible) pieces.push('Ready for a resume review.');
+    $('Receipt').dataset.verified = String(receipt.status === 'verified' &&
+      !receipt.differences?.length && (!receipt.next_action || ['verified','reconcile'].includes(receipt.next_action)));
+    $('Receipt').textContent = pieces.join(' · ') || 'No Etsy attempt for this product.';
+  }
+
+  $('InspectDraft').onclick = () => run('Reading Etsy draft status…', async () => {
+    const previous = await sellerRequest(id + '/receipt',{});
+    showReceipt(previous);
+    if (previous.operation && previous.status !== 'running') showReceipt(await sellerRequest(id + '/reconcile',{}));
+  });
+
+  $('BindDraft').onclick = () => run('Verifying Etsy draft identity…', async () => {
+    if (candidateReview?.id !== id || !$('EtsyCandidate').value) throw new Error('Check the current draft and select an ID.');
+    const remoteId = $('EtsyCandidate').value;
+    if (!confirm('Confirm independently that Etsy draft ' + remoteId + ' belongs to this product in ' +
+        etsy.name + '. Bind it to the existing Studio attempt?')) return;
+    const result = await sellerRequest(id + '/bind',{
+      revision:candidateReview.revision, remote_id:remoteId, confirm_shop:etsy.shop, confirm_binding:true,
+    });
+    showReceipt(result);
+  });
+
   $('SendDraft').onclick = () => run('Checking private draft…', async () => {
     if (simulation || archived || !etsy.writable || !$('Reviewed').checked) throw new Error('Review a genuine product first.');
     if ((dirty || !id) && !(await save())) return;
     const path = id + '/';
-    const existing = await sellerRequest(path+'receipt',{});
-    if (existing.status) {
-      $('Receipt').textContent = 'Previous attempt · '+existing.status+' · v'+existing.revision+' · '+(existing.remote_id || 'Check the shop');
-      return;
+    const previous = await sellerRequest(path+'receipt',{});
+    let resume = false;
+    if (previous.status && previous.status !== 'verified') {
+      showReceipt(previous);
+      if (!previous.operation || previous.status === 'running') return;
+      const check = await sellerRequest(path+'reconcile',{});
+      showReceipt(check);
+      if (!check.resume_possible) return;
+      resume = true;
     }
-    if (!confirm('Create one private draft in '+etsy.name+' ('+etsy.shop+') from v'+revision+'? SKU stays in Studio. Nothing will be published.')) return;
+    let review = await sellerRequest(path+'preflight',{revision, resume});
+    if (review.differences.length) {
+      if (!confirm('Replace the reviewed Etsy fields in draft ' + review.remote_id + '? Changes: ' +
+                   review.differences.join(', '))) return;
+      review = await sellerRequest(path+'preflight',{revision, resume, resolve_drift:true});
+    }
+    const action = {create:'Create', update:'Update', resume:'Resume'}[review.action];
+    if (!review.fingerprint || !confirm(action + ' the private Etsy draft rehearsal for ' + etsy.name +
+        ' (' + review.shop + '), v' + review.revision + ', ' + review.photo_count + ' photos, ' +
+        review.currency + ' ' + review.price + ' × ' + review.quantity +
+        (review.differences.length ? '. Replace these Etsy changes: ' + review.differences.join(', ') : '') + '?')) return;
     try {
-      const result = await sellerRequest(path+'draft',{revision, confirm_shop:etsy.shop, confirm_draft:true});
+      const result = await sellerRequest(path+'draft',{
+        revision, confirm_shop:etsy.shop, confirm_draft:true,
+        fingerprint:review.fingerprint, request_id:crypto.randomUUID(),
+      });
       await refresh().catch(() => {});
-      $('Receipt').textContent = 'Private draft verified · Etsy ID '+result.remote_id+' · v'+result.revision;
+      showReceipt(result);
     } catch (err) {
-      const state = await sellerRequest(path+'receipt',{}).catch(() => null);
+      const last = await sellerRequest(path+'receipt',{}).catch(() => null);
       await refresh().catch(() => {});
-      $('Receipt').textContent = state?.status ? 'Check Etsy · '+state.status+' · '+(state.remote_id || 'Unknown ID') : '';
+      if (last) showReceipt(last);
       throw err;
     }
   });
@@ -623,9 +768,17 @@ const listing = (() => {
   let buyer = [], selected = 0, undo = null, archived = false, simulation = false, fixture = false;
   let gallery = [], stage = 'facts', drag = null;
   const offerInputs = [...$('Offer').querySelectorAll('[name]')];
-  const offerValues = () => Object.fromEntries(offerInputs.map(el => [el.name, el.value.trim()]));
+  const offerValues = () => Object.fromEntries(offerInputs.map(el => {
+    const label = profileNames[el.name];
+    if (!label) return [el.name, el.value.trim()];
+    const chosen = etsyOptions ? etsyOptions[el.name][$('Etsy' + label).value] : savedEtsy?.[el.name]?.label;
+    return [el.name, chosen || el.value.trim()];
+  }));
   function setOffer(data = {}) {
-    for (const el of offerInputs) el.value = data[el.name] || (el.name === 'currency' ? 'USD' : '');
+    clearProfilePicker();
+    savedEtsy = data.etsy || null;
+    for (const el of offerInputs) el.value = savedEtsy?.[el.name]?.label || data[el.name] ||
+      (el.name === 'currency' ? 'USD' : '');
     $('Reviewed').checked = !!data.reviewed;
   }
   function loadBuilder(draft) {
@@ -941,9 +1094,10 @@ const listing = (() => {
     const checked = copy.tags.filter(t => metrics.get(key(t))?.checked_on).length;
     $('Measured').textContent = checked + '/' + copy.tags.length + ' tags with saved checks' + (stale ? ' · Refresh research' : '');
     $('SendDraft').hidden = !etsy.writable || simulation || archived;
+    $('InspectDraft').hidden = !etsy.connected || !id || simulation;
     $('Destination').textContent = simulation ? 'Simulation only · Pending approvals are allowed for rehearsal. Nothing will be sent.' :
-      etsy.connected ? etsy.name+' · '+etsy.shop+(etsy.writable ? ' · Private drafts only. SKU stays in Studio.' : ' · Read only') :
-      'Etsy disconnected. Nothing will be sent or published.';
+      etsy.connected ? etsy.name+' · '+etsy.shop+(etsy.writable ? ' · Private draft rehearsal' : ' · Read only') :
+      'Etsy shop access is disabled.';
     $('Terms').innerHTML = Object.entries({SKU:$('Sku').value,...offer}).map(([k,v]) =>
       '<dt>'+escapeHtml(k)+'</dt><dd>'+escapeHtml(v || 'Missing')+'</dd>').join('');
     const problems = reviewIssues();
@@ -972,9 +1126,11 @@ const listing = (() => {
       }
     });
     if (!buyer.some(p => p.original && p.image_id && p.available !== false)) add('buyer_photos', 'Identify an unedited seller photo');
+    const selectedOffer = offerValues();
+    const bound = catalog?.drafts.find(row => row.id === id)?.receipt?.remote_id;
     for (const input of offerInputs) {
-      const value = input.value.trim();
-      if (!value || (['quantity','price'].includes(input.name) && Number(value) <= 0)) {
+      const value = selectedOffer[input.name];
+      if (!value || ((input.name === 'price' || (input.name === 'quantity' && !bound)) && Number(value) <= 0)) {
         const label = input.closest('label')?.firstChild.textContent.trim() || input.name;
         add('offer.' + input.name, 'Check ' + label.toLowerCase());
       }
@@ -996,6 +1152,10 @@ const listing = (() => {
     $('Mobile').textContent = $('Frame').classList.toggle('mobile') ? 'Desktop' : 'Mobile';
   };
   $('Offer').oninput = e => {
+    if (e.target.name in profileNames) {
+      savedEtsy = null;
+      clearProfilePicker();
+    }
     change(e.target.closest('label')?.firstChild.textContent.trim().toLowerCase() || 'offer');
     preview();
   };
@@ -1564,7 +1724,7 @@ const listing = (() => {
     const target = !fork && id ? id : (initialSaveId ||= crypto.randomUUID());
     const payload = {
       ...product, revision:fork ? 0 : revision, buyer_photos:buyer, simulation, archived,
-      offer:{...offerValues(),reviewed:!fork && $('Reviewed').checked},
+      offer:{...offerValues(),etsy:currentProfile(),reviewed:!fork && $('Reviewed').checked},
       review_reset:copy ? [...new Set([...reviewReset, 'separate copy'])] : reviewReset,
       fields: readCopy(), questions, reasons, accepted_review: acceptedReview,
       description_sections: descriptionSections, ...overrides,
@@ -1816,6 +1976,7 @@ const listing = (() => {
   document.getElementById('modeBtnListing').onclick = () => open();
   document.getElementById('prepareListing').onclick = () => open(true);
   window.addEventListener('focus', () => {
+    if (!initialized) return;
     if ($('Providers').open && !busy) return checkProviders();
     if (state.viewMode === 'listing' && initialized && !busy && etsy.configured) refreshEtsy();
     if (state.viewMode === 'listing' && catalog?.connect && !catalog.erank && !busy) {

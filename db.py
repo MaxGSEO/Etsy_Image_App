@@ -102,6 +102,21 @@ def init_db() -> None:
                 sku TEXT NOT NULL, remote_id TEXT, status TEXT NOT NULL, started_at TEXT NOT NULL,
                 PRIMARY KEY(shop,id), UNIQUE(shop,sku)
             );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_etsy_attempts_remote
+                ON etsy_attempts(shop,remote_id) WHERE remote_id IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS etsy_operations (
+                shop TEXT NOT NULL, id TEXT NOT NULL, operation_id TEXT NOT NULL,
+                actor TEXT NOT NULL, revision INTEGER NOT NULL, digest TEXT NOT NULL,
+                action TEXT NOT NULL, started_at TEXT NOT NULL, checked_at TEXT,
+                status TEXT NOT NULL, journal TEXT NOT NULL,
+                lease TEXT, lease_until REAL NOT NULL, retry_at REAL,
+                PRIMARY KEY (shop,operation_id),
+                FOREIGN KEY (shop,id) REFERENCES etsy_attempts(shop,id),
+                FOREIGN KEY (id,revision) REFERENCES listing_versions(id,revision)
+            );
+            CREATE INDEX IF NOT EXISTS idx_etsy_operations_product ON etsy_operations(shop,id);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_etsy_operations_open
+                ON etsy_operations(shop,id) WHERE status <> 'verified';
             CREATE TABLE IF NOT EXISTS buyer_photos (
                 id TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL,
                 image_id TEXT REFERENCES images(id) ON UPDATE CASCADE ON DELETE SET NULL,
