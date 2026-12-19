@@ -392,6 +392,8 @@ const listing = (() => {
   $('KmCancel').onclick = () => $('Manager').close();
   $('KmApply').onclick = () => {
     const changed = JSON.stringify(kmTags) !== JSON.stringify(readCopy().tags);
+    if (changed && settings().locked.includes('tags')) return showToast('Unlock tags before replacing them.',true);
+    if (changed) rememberEdit();
     const previous = lockedTags;
     lockedTags = kmTags.filter(t=>kmLocks.has(key(t)));
     $('Manager').close();
@@ -441,8 +443,8 @@ const listing = (() => {
     const list = [...choices].sort((a,b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
     const scored = list.filter(c => c.opportunity != null && selected.has(key(c.phrase))).length;
     return '<details class="ls-alternatives"><summary>Commercial opportunity · ' + scored + '/' + tags.length +
-      ' selected tags scored</summary><p>' + (['V8','V9','V10','V11','V12','V13'].includes(version) ?
-        escapeHtml(version) + (version === 'V13' ? ' · Demand weights by fit — seller 100%, photo 85%, use 70%, broad 60%, generic 35% (up to three).' : '') + ' · Up to 40 points for fit, 10 for searches, 22 for clicks, 18 for CTR and 10 for lower competition. Low or unknown clicks reduce the CTR weight. Generic queries and repeated concepts lose portfolio points. ' :
+      ' selected tags scored</summary><p>' + (['V8','V9','V10','V11','V12','V13','V13.1'].includes(version) ?
+        escapeHtml(version) + (version === 'V13.1' ? ' · Generic terms with 20+ clicks, 50%+ CTR and known competition under 1M get 85% demand weight. Other generic terms get 35%. Up to three per listing. Lower-click terms with 20+ searches and known competition below 150k get 10 extra portfolio points.' : version === 'V13' ? ' · Demand weights by fit — seller 100%, photo 85%, use 70%, broad 60%, generic 35% (up to three).' : '') + ' · Up to 40 points for fit, 10 for searches, 22 for clicks, 18 for CTR and 10 for lower competition. Low or unknown clicks reduce the CTR weight. Generic queries and repeated concepts lose portfolio points. ' :
         'Earlier scoring · Up to 40 points for relevance, 20 for searches, 15 for clicks, 10 for CTR and 15 for lower competition. ') +
       'Missing signals earn no points. &lt; 20 is a low evidence tier. ' +
       'No score means both searches and clicks are missing. Scores do not predict sales.</p>' +
@@ -482,12 +484,12 @@ const listing = (() => {
     const option = portfolio.optimized || [];
     const orderEntries = Object.entries(portfolio.order_sets || {});
     const checks = Object.entries(portfolio.second_checks || {});
-    const fitAudit = ['V12','V13'].includes(portfolio.scoring_version) ?
+    const fitAudit = ['V12','V13','V13.1'].includes(portfolio.scoring_version) ?
       '<p>Reused ' + Number(portfolio.reused_fit || 0) + ' product assessments. Independent checks on ' +
       checks.length + ' previously selected high-click phrases.</p>' +
       (checks.length ? '<ul>' + checks.map(([t, result]) => '<li>' + escapeHtml(t) + ' · ' +
         escapeHtml(result) + ((portfolio.selected === 'Optimizer' ? option : sets[portfolio.selected] || []).includes(t) ? ' · Selected' : ' · Not selected') + '</li>').join('') + '</ul>' : '') : '';
-    const stability = ['V11','V12','V13'].includes(portfolio.scoring_version) ?
+    const stability = ['V11','V12','V13','V13.1'].includes(portfolio.scoring_version) ?
       '<details><summary>Three-order consensus · ' +
       option.filter(t => new Set(portfolio.order_labels?.[t] || []).size === 1).length +
       ' of ' + option.length + ' unanimous</summary><p>Stability contributes ' +
@@ -1445,6 +1447,7 @@ const listing = (() => {
     $('Description').value = draft.fields?.description || '';
     lockedTags = draft.locked_tags || [];
     $('Tags').value = (draft.fields?.tags || []).join(', ');
+    initEditor(draft.editor || {});
     editingTags = !$('Tags').value;
     $('Intake').open = !draft.fields?.title;
     $('Audit').open = $('Review').open = $('Offers').open = false;
@@ -1562,6 +1565,7 @@ const listing = (() => {
 
   function render() {
     const copy = readCopy();
+    editorCoverage();
     validate();
     const inspecting = !$('Evidence').hidden;
     const edit = !inspecting && (editingTags || !copy.tags.length);
@@ -1729,7 +1733,7 @@ const listing = (() => {
       }
     }
     progress('Reviewing the listing with Gemini…');
-    const request = {...product, review_id:id || (initialSaveId ||= crypto.randomUUID()), current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
+    const request = {...product, editor:settings(), review_id:id || (initialSaveId ||= crypto.randomUUID()), current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
       !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement','V10 supplement','V11 supplement','V12 supplement','V13 supplement'].includes(r.source)) && evidence.keywords.length < 60;
     let result = await api('/generate', {...request, supplement: canExpand});
@@ -1770,7 +1774,7 @@ const listing = (() => {
     if (!measured && evidence.source === 'eRank') throw new Error('Run Check tags & review first to update the eligible tag list.');
     if (!validate()) throw new Error('Fix title or tag errors before editing.');
     const before = readCopy();
-    const result = await api('/generate', {...readProduct(), target:'editorial', current:before,
+    const result = await api('/generate', {...readProduct(), editor:settings(), target:'editorial', current:before,
       accepted_review:measured ? acceptedReview : null, use_photos:false});
     if (!measured) result.summary = 'Seller facts only · Tags have no eRank verification. ' + result.summary;
     proposal = result;
@@ -1814,6 +1818,153 @@ const listing = (() => {
         '</summary><ul>' + proposal.questions.map(q => '<li>' + escapeHtml(q) + '</li>').join('') + '</ul></details>' : '');
     $('Proposal').showModal();
     $('Proposal').scrollTop = 0;
+  });
+
+  const sections = ['Opening','Highlights','Dimensions','Suggested uses','Gift ideas','Care','Packaging'];
+  const locks = [...workspace.querySelectorAll('[data-lock-copy]')];
+  let directives = new Map(), editUndo = [], editPreview = null;
+  function settings() {
+    return {keywords:[...directives.values()], length:$('Length').value, tone:$('Tone').value,
+      instructions:$('Directions').value, locked:locks.filter(x=>x.checked).map(x=>x.dataset.lockCopy),
+      sections:[...$('Sections').querySelectorAll('input:checked')].map(x=>x.value)};
+  }
+  function initEditor(editor = {}) {
+    directives = new Map((editor.keywords || []).map(x=>[key(x.phrase),x]));
+    editUndo = [];
+    $('UndoEdit').disabled = true;
+    $('Length').value = editor.length || 'Standard';
+    $('Tone').value = editor.tone || 'Natural';
+    $('Directions').value = editor.instructions || '';
+    $('FindTerm').value = '';
+    $('Paragraph').replaceChildren();
+    $('Placement').open = false;
+    $('Sections').querySelector('div').innerHTML = sections.map(s=>'<label><input type="checkbox" value="'+s+'" '+
+      ((editor.sections || sections.slice(0,5)).includes(s)?'checked':'')+'>'+s+'</label>').join('');
+    locks.forEach(x=>x.checked = (editor.locked || []).includes(x.dataset.lockCopy));
+    editorCoverage();
+  }
+  function present(copy,field,term) {
+    return field==='tags' ? copy.tags.some(t=>key(t)===key(term)) : pattern(key(term)).test(key(copy[field]));
+  }
+  function editorCoverage() {
+    const copy=readCopy(), messages=[], missing=[], conflicts=[];
+    for (const k of ['title','description','tags']) {
+      const terms=[...directives.values()].filter(x=>x[k] && x[k]!=='excluded');
+      const absent=terms.filter(x=>!present(copy,k,x.phrase));
+      if (terms.length) messages.push(k+' '+(terms.length-absent.length)+'/'+terms.length);
+      for (const x of absent) missing.push(x.phrase+' ('+k+')');
+      for (const x of directives.values()) if (x[k]==='excluded' && present(copy,k,x.phrase)) conflicts.push(x.phrase+' ('+k+')');
+    }
+    $('PlacementCount').textContent = directives.size ? ' · '+directives.size : ' · Title, description & tags';
+    $('PlacementStatus').textContent = [messages.join('  ·  '),missing.length?'Missing exact matches · '+missing.join(', '):'',
+      conflicts.length?'Excluded terms present · '+conflicts.join(', '):''].filter(Boolean).join('\n');
+    $('Include').disabled = !missing.length && !conflicts.length;
+    $('Words').textContent = (copy.description.match(/\S+/g)||[]).length+' words';
+    const prev=$('Paragraph').value;
+    options($('Paragraph'),[['Whole description',''],...copy.description.split('\n\n').map((x,i)=>['Paragraph '+(i+1)+' · '+x.slice(0,22),String(i)]).filter(()=>copy.description)]);
+    $('Paragraph').value = Number(prev)<$('Paragraph').options.length-1 ? prev : '';
+    if ($('Placement').open) termRows();
+  }
+  function termRows() {
+    const copy=readCopy(), metrics=keywordMap(), query=key($('FindTerm').value);
+    const terms=new Set([...directives.keys(),...copy.tags.map(key),...metrics.keys()]);
+    const rules=[['—',''],['Required','required'],['Preferred','preferred'],['Excluded','excluded']];
+    $('TermRows').innerHTML=[...terms].filter(t=>t.includes(query)).map(t=>{
+      const row=metrics.get(t);
+      return '<tr><td>'+escapeHtml(t)+'<small>'+escapeHtml((row?.searches||'—')+' / '+(row?.clicks||'—'))+'</small></td>'+
+        ['title','description','tags'].map(k=>{
+          const value=directives.get(t)?.[k]||'';
+          return '<td><select data-field="'+k+'" data-term="'+escapeHtml(t)+'" data-rule="'+value+'" aria-label="'+escapeHtml(t)+' · '+k+'">'+
+            rules.map(([name,v])=>'<option value="'+v+'" '+(v===value?'selected':'')+'>'+(v?'':present(copy,k,t)?'✓ ':'')+name+'</option>').join('')+'</select></td>';
+        }).join('')+'</tr>';
+    }).join('') || '<tr><td colspan="4">Add a custom phrase or run keyword research.</td></tr>';
+  }
+  $('FindTerm').oninput=termRows;
+  $('FindTerm').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('AddTerm').click();}};
+  $('Placement').ontoggle=()=>{if($('Placement').open)termRows();};
+  $('AddTerm').onclick=()=>{
+    const phrase=key($('FindTerm').value);
+    if (!phrase || directives.has(phrase)) return;
+    if (directives.size>=60) return error('Select up to 60 keywords.');
+    directives.set(phrase,{phrase,description:'preferred'});
+    change('keyword preferences');editorCoverage();
+  };
+  $('TermRows').onchange=e=>{
+    const {field,term}=e.target.dataset;
+    if (!directives.has(term) && directives.size>=60) {termRows();return error('Select up to 60 keywords.');}
+    const item=directives.get(term)||{phrase:term};
+    item[field]=e.target.value||null;
+    if(fields.some(k=>item[k])) directives.set(term,item); else directives.delete(term);
+    change('keyword preferences');editorCoverage();
+  };
+  for(const node of [$('Length'),$('Tone'),$('Sections'),$('Directions'),...locks]) {
+    node.addEventListener('input',()=>change('editor settings'));
+  }
+
+  function rememberEdit() {
+    editUndo.unshift(readCopy());
+    editUndo.length=Math.min(20,editUndo.length);
+    $('UndoEdit').disabled=false;
+  }
+  function showEdits(result,names,labels) {
+    const current=readCopy();
+    editPreview={result,names};
+    $('Proposal').classList.add('le-compare');
+    $('ProposalTitle').textContent='Compare edits';
+    $('Comparison').hidden=false;
+    const text=(copy,k)=>k==='tags'?copy.tags.join(', '):copy[k];
+    function diff(copy,other,tag) {
+      return names.map(k=>{
+        const words=new Set(key(text(other,k)).split(' '));
+        const marked=text(copy,k).split(/(\s+)/).map(w=>!w.trim()||words.has(key(w))?escapeHtml(w):
+          '<'+tag+'>'+escapeHtml(w)+'</'+tag+'>').join('');
+        return '<small>'+k.toUpperCase()+'</small><p>'+marked+'</p>';
+      }).join('');
+    }
+    $('Comparison').innerHTML='<div class="le-old"><strong>Current draft</strong>'+diff(current,result.options[0],'del')+'</div>'+
+      [...(result.warnings||[]),...(result.questions||[])].map(w=>'<p>'+escapeHtml(w)+'</p>').join('');
+    $('Suggestions').innerHTML='<div class="le-options">'+result.options.map((opt,i)=>
+      '<label><input type="radio" name="leOption" value="'+i+'" '+(i===0?'checked':'')+'> <strong>'+
+      escapeHtml(labels[i]||('Option '+(i+1)))+'</strong><br>'+diff(opt,current,'ins')+'</label>').join('')+'</div>'+
+      names.map(k=>'<label><input type="checkbox" value="'+k+'" checked> Apply '+k+'</label>').join('');
+    $('Suggestions').onchange=()=>{
+      const opt=result.options[Number($('Suggestions').querySelector('input:checked').value)];
+      $('Comparison').querySelector('.le-old').innerHTML='<strong>Current draft</strong>'+diff(current,opt,'del');
+    };
+    $('Proposal').showModal();$('Proposal').scrollTop=0;
+  }
+  $('Proposal').addEventListener('close',()=>{
+    editPreview=null;$('Proposal').classList.remove('le-compare');$('Suggestions').onchange=null;
+  });
+  function editCopy(target,action='Rewrite') {
+    run('Preparing your edit…',async()=>{
+      const editor=settings(),current=readCopy(), product=readProduct();
+      if(!validate()) throw new Error('Fix title or tag errors before editing.');
+      let names=target==='copy'?['title','description']:[target];
+      if(action==='Include missing') names=fields.filter(k=>editor.keywords.some(x=>x[k] &&
+        present(current,k,x.phrase)===(x[k]==='excluded')));
+      if(names.some(k=>editor.locked.includes(k))) throw new Error('Unlock the selected field before editing it.');
+      if(!names.length) return;
+      const paragraph=target==='description' && $('Paragraph').value!=='' ? Number($('Paragraph').value) : null;
+      if(stale) product.evidence=emptyEvidence();
+      const result=await api('/generate',{...product,editor,current,target:action==='Include missing'?'placements':target,
+        action,paragraph,placement_fields:names,use_photos:$('UsePhotos').checked});
+      showEdits(result,names,action==='Alternatives' ? result.labels : [action]);
+    });
+  }
+  workspace.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editCopy(b.dataset.edit,b.dataset.action));
+  $('Include').onclick=()=>editCopy('copy','Include missing');
+  $('UndoEdit').onclick=()=>{if(editUndo.length)showEdits({options:[editUndo[0]]},fields,['Previous draft']);};
+  $('EditHistory').onclick=()=>run('Opening history…',async()=>{
+    const copies=editUndo.slice(), labels=copies.map((_,i)=>'Session · '+(i+1)+' edits ago');
+    if(id && revision) {
+      const older=await api('/'+id+'/keywords?copy=true');
+      for(const row of older.revisions) if(row.copy) {
+        copies.push(row.copy);labels.push('Saved version '+row.revision);
+      }
+    }
+    if(!copies.length) throw new Error('Save a version or apply a suggestion to start history.');
+    showEdits({options:copies},fields,labels);
   });
 
   function suggest(target, withSearch = false) {
@@ -1895,7 +2046,17 @@ const listing = (() => {
       error('This suggestion would remove a locked tag. Your draft is unchanged.');
       return;
     }
-    if (acceptedReview?.title_sources?.length && !proposal.title_sources) acceptedReview.title_sources = [];
+    if (!editPreview && names.some(k=>[...directives.values()].some(x=>
+      (x[k]==='required' && !present(proposal,k,x.phrase)) || (x[k]==='excluded' && present(proposal,k,x.phrase))))) {
+      error('This suggestion conflicts with your keyword rules. Regenerate the affected field or adjust its rules.');
+      return;
+    }
+    if (names.some(k=>settings().locked.includes(k) && JSON.stringify(proposal[k])!==JSON.stringify(readCopy()[k]))) {
+      error('Unlock the field before replacing it. Draft unchanged.');
+      return;
+    }
+    rememberEdit();
+    if (names.includes('title') && acceptedReview?.title_sources?.length && !proposal.title_sources) acceptedReview.title_sources = [];
     if (names.includes('tags')) acceptedReview = names.length === fields.length ? pendingReview : null;
     if (names.includes('title')) $('Title').value = proposal.title;
     if (names.includes('tags')) $('Tags').value = proposal.tags.join(', ');
@@ -1954,7 +2115,7 @@ const listing = (() => {
       ...product, revision:fork ? 0 : revision, buyer_photos:buyer, simulation, archived,
       offer:{...offerValues(),etsy:currentProfile(),reviewed:!fork && $('Reviewed').checked},
       review_reset:copy ? [...new Set([...reviewReset, 'separate copy'])] : reviewReset,
-      fields: readCopy(), questions, reasons, accepted_review: acceptedReview,
+      fields: readCopy(), editor:settings(), questions, reasons, accepted_review: acceptedReview,
       description_sections: descriptionSections, ...overrides,
     };
     let saved;
@@ -2136,11 +2297,25 @@ const listing = (() => {
   $('Rewrite').onchange = () => {
     const target = $('Rewrite').value;
     $('Rewrite').value = '';
-    if (target) suggest(target);
+    if (target) editCopy(target);
   };
   $('Cancel').onclick = () => $('Proposal').close();
   $('Accept').onclick = () => {
-    const selected = [...$('Suggestions').querySelectorAll('input:checked')].map(input => input.value);
+    const selected = [...$('Suggestions').querySelectorAll('input[type=checkbox]:checked')].map(input => input.value);
+    if (editPreview) {
+      const option=editPreview.result.options[Number($('Suggestions').querySelector('input[name=leOption]:checked').value)];
+      const blocked=selected.some(k=>settings().locked.includes(k) && JSON.stringify(option[k])!==JSON.stringify(readCopy()[k]));
+      if (blocked || (selected.includes('tags') && lockedTags.some(t=>!option.tags.some(x=>key(x)===key(t))))) {
+        $('Comparison').textContent='This would change locked content. Uncheck that field or unlock it first.';
+        $('Suggestions').onchange=null;
+        return;
+      }
+      proposal={...option,questions:editPreview.result.questions||questions,explanations:[]};
+      pendingReview=null;
+      apply(selected.filter(k=>JSON.stringify(option[k])!==JSON.stringify(readCopy()[k])));
+      $('Proposal').close();
+      return;
+    }
     if (proposal.title_sources) {
       if (selected.includes('editorial')) apply(fields);
     } else if (proposal.sections) {
@@ -2205,6 +2380,7 @@ const listing = (() => {
         review();
       }
       validate();
+      editorCoverage();
     });
   }
 

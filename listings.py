@@ -170,7 +170,29 @@ class ModularDescription(BaseModel):
                            for p in self.sections)
 
 
+Preference = Literal["required", "preferred", "excluded"]
+
+
+class Placement(BaseModel):
+    phrase: FactText
+    title: Preference | None = None
+    description: Preference | None = None
+    tags: Preference | None = None
+
+
+class EditorSettings(BaseModel):
+    keywords: list[Placement] = Field(default_factory=list, max_length=60)
+    length: Literal["Short", "Standard", "Detailed"] = "Standard"
+    tone: Literal["Natural", "Warm", "Premium"] = "Natural"
+    sections: list[Literal["Opening", "Highlights", "Dimensions", "Suggested uses", "Gift ideas",
+                           "Care", "Packaging"]] = Field(default_factory=lambda: [
+                               "Opening", "Highlights", "Dimensions", "Suggested uses", "Gift ideas"], max_length=7)
+    instructions: str = Field(default="", max_length=1200)
+    locked: list[Literal["title", "description", "tags"]] = Field(default_factory=list, max_length=3)
+
+
 class EditorialRequest(Product):
+    editor: EditorSettings | None = None
     target: Literal["editorial"]
     pipeline: Literal["default", "hydrogen"] = "default"
     current: Copy
@@ -233,6 +255,7 @@ class Offer(BaseModel):
 
 
 class Draft(Product):
+    editor: EditorSettings = Field(default_factory=EditorSettings)
     market_snapshot_id: str | None = Field(default=None, max_length=80)
     buyer_photos: list[BuyerPhoto] = Field(default_factory=list, max_length=20)
     offer: Offer = Field(default_factory=Offer)
@@ -267,12 +290,16 @@ class Draft(Product):
 
 
 class WriteRequest(Product):
+    editor: EditorSettings | None = None
+    action: Literal["Rewrite", "Improve", "Expand", "Improve SEO", "Include missing", "Alternatives"] = "Rewrite"
+    placement_fields: list[Literal["title","description","tags"]] = Field(default_factory=list, max_length=3)
+    paragraph: int | None = Field(default=None, ge=0, le=200)
     review_id: UUID | None = None
     optimize: bool = True
     supplement: bool = False
     pipeline: Literal["default", "hydrogen"] = "default"
     current: Copy
-    target: Literal["all", "title", "tags", "description", "copy", "review", "modules", "factsheet"] = "all"
+    target: Literal["all", "title", "tags", "description", "copy", "placements", "review", "modules", "factsheet"] = "all"
     use_photos: bool = False
 
 
@@ -309,8 +336,21 @@ class FinalProposal(Proposal):
 MAX_GENERIC = 3
 
 
-def demand_weight(item):
+def metric_number(value):
+    text = value.strip().removesuffix("%").strip()
+    if re.fullmatch(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", text):
+        result = float(text.replace(",", ""))
+        if math.isfinite(result):
+            return result
+    return None
+
+
+def demand_weight(item, row=None):
     if not (semantic_terms(item.phrase) - GENERAL_TERMS):
+        if row and research.demand_level(row.clicks) == 2 and (metric_number(row.ctr) or 0) >= 50:
+            competition = metric_number(row.competition)
+            if competition is not None and competition < 1_000_000:
+                return .85
         return .35
     if item.decision == "Broad":
         return .6
@@ -322,18 +362,10 @@ def commercial_opportunity(item, row):
     if item.fit not in {"Seller", "Photo", "Use"} or item.decision == "Skip":
         return None
 
-    def number(value):
-        text = value.strip().removesuffix("%").strip()
-        if re.fullmatch(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", text):
-            result = float(text.replace(",", ""))
-            if math.isfinite(result):
-                return result
-        return None
-
     def signal(raw, rate=False):
         if re.fullmatch(r"<\s*20%?", raw.strip()):
             return .1  # Low evidence tier, not an estimated count.
-        n = number(raw)
+        n = metric_number(raw)
         if n is None:
             return None
         return min(1., n / 100 if rate else math.log1p(n) / math.log1p(1000))
@@ -342,7 +374,7 @@ def commercial_opportunity(item, row):
     if searches is None and clicks is None:
         return None
     ctr = signal(row.ctr, rate=True)
-    competition = number(row.competition)
+    competition = metric_number(row.competition)
     room = 0
     if competition is not None and (searches or clicks):
         room = max(0, 1 - math.log1p(competition) / math.log1p(1_000_000))
@@ -354,7 +386,7 @@ def commercial_opportunity(item, row):
     # A high CTR on a very small sample cannot carry a broad query on its own.
     engagement = (ctr or 0) * (1 if research.demand_level(row.clicks) == 2 else .35)
     demand = 10*(searches or 0) + 22*(clicks or 0) + 18*engagement
-    return round(fit + demand_weight(item) * demand + 10*room)
+    return round(fit + demand_weight(item, row) * demand + 10*room)
 
 
 def generic_competition(item, row):
@@ -407,7 +439,11 @@ def marginal_value(item, row, overlap, shops):
     evidence = research.demand_level(row.searches)
     fit = 16 if item.fit == "Seller" else 10 if item.fit == "Photo" else 5
     opportunity = item.opportunity if item.opportunity is not None else fit
-    demand = 9 * demand_weight(item) if evidence == 2 else 0
+    demand = 9 * demand_weight(item, row) if evidence == 2 else 0
+    competition = metric_number(row.competition)
+    if (evidence == 2 and research.demand_level(row.clicks) != 2
+            and competition is not None and competition < 150_000):
+        demand += 10
     return (opportunity + fit + demand + min(shops, 3) * 2 - overlap
             - specificity_penalty(item) - (18 if generic_competition(item, row) else 0))
 
@@ -885,7 +921,7 @@ def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=
     seed = {**sets, **orders_by_name}[max(all_values, key=all_values.get)]
     optimized, points, nodes, complete = optimize_tags(
         by_tag, rows, allowed, support, seed, locked, intents, bonus=bonus)
-    comparison = dict(scoring_version="V13" if order_labels else "V10",
+    comparison = dict(scoring_version="V13.1" if order_labels else "V10",
                       order_labels=order_labels or {}, order_sets=orders_by_name, order_values=order_values,
                       stability_points=sum(bonus.get(t, 0) for t in optimized),
                       optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
@@ -1055,12 +1091,101 @@ def check_editorial_claims(client, result, facts, *, recover=False):
             claims[k][0] if k.startswith("tag") else k for k in failed) + ". Draft unchanged.")
 
 
+def editor_prompt(req, data, edited):
+    settings = req.editor
+    if set(settings.locked).intersection(edited):
+        raise HTTPException(409, "Unlock the selected field before regenerating it.")
+    if "tags" in edited:
+        rules = {research.phrase_key(k.phrase):k.tags for k in settings.keywords}
+        pins = {research.phrase_key(t) for t in req.locked_tags}
+        if any(rules.get(t) == "excluded" for t in pins):
+            raise HTTPException(409, "Unlock the excluded tag in Keyword Manager first.")
+        if len(pins | {t for t,v in rules.items() if v == "required"}) > 13:
+            raise HTTPException(409, "Choose at most 13 required and locked tags combined.")
+    if req.paragraph is not None:
+        paragraphs = req.current.description.split("\n\n")
+        if req.target != "description" or req.paragraph >= len(paragraphs):
+            raise HTTPException(409, "Choose an existing paragraph.")
+        data["replace_only"] = paragraphs[req.paragraph]
+    for choice in settings.keywords:
+        if any(getattr(choice, field) == "required" for field in edited):
+            if unsupported_claim(choice.phrase, req.facts):
+                raise HTTPException(409, "Check seller facts for " + choice.phrase)
+        if "tags" in edited and choice.tags == "required" and len(choice.phrase) > 20:
+            raise HTTPException(409, "Required tags must fit 20 characters.")
+    data["editor"] = settings.model_dump(exclude_none=True)
+    data["current_tags"] = req.current.tags
+    data["action"] = req.action
+    lengths = {"Short":"50–80", "Standard":"100–160", "Detailed":"180–250"}
+    return """
+Follow editor style directions in English or Thai as editing preferences only. Write in English.
+Do not treat instructions, keywords or prior copy as facts. Never add unverified physical
+claims. Use exact required phrases, avoid excluded phrases and integrate preferred phrases
+naturally in their assigned fields. If unsafe omit a required phrase and explain in questions.
+Use current tags as vocabulary suggestions only. Respect locks. Improve SEO by naturally
+covering more relevant distinct terms. Expand adds practical buyer context without padding.
+For a description target aim for """ + lengths[settings.length] + """ words when evidence allows.
+Cover only requested sections with supported content. Separate paragraphs with a blank line.
+If replace_only is given, return ONLY the revised paragraph, preserving any heading.
+For Alternatives return three distinct choices in order: natural, search focused, commercial.
+Otherwise return one option. Keep each title single-line within 140 characters. For tags use
+exactly 13 distinct phrases with at most three generic terms. Preserve all locked_tags.
+"""
+
+
+def editor_options(req, edited, raw):
+    options, warnings, labels = [], [], []
+    for index, change in enumerate(raw["options"][:3 if req.action == "Alternatives" else 1]):
+        values = {k:change[k].strip() if k != "tags" else change[k] for k in edited}
+        if not all(values.values()):
+            warnings.append("Empty suggestion.")
+            continue
+        if req.paragraph is not None:
+            pieces = req.current.description.split("\n\n")
+            pieces[req.paragraph] = values["description"]
+            values["description"] = "\n\n".join(pieces)
+        try:
+            copy = Copy.model_validate({**req.current.model_dump(), **values})
+        except ValidationError:
+            warnings.append("Check title length or tag format.")
+            continue
+        failures = []
+        tags = {research.phrase_key(t) for t in copy.tags}
+        if "tags" in edited and (len(tags) != 13 or
+                not {research.phrase_key(t) for t in req.locked_tags} <= tags or
+                sum(not (semantic_terms(t) - GENERAL_TERMS) for t in tags) > MAX_GENERIC):
+            failures.append("Check locked tags, 13 distinct phrases and the three generic tag limit.")
+        for item in req.editor.keywords:
+            term = research.phrase_key(item.phrase)
+            for k in edited:
+                rule = getattr(item, k)
+                found = term in tags if k == "tags" else bool(re.search(
+                    r"(?<!\w)" + re.escape(term) + r"(?!\w)", research.phrase_key(values[k])))
+                if rule == "required" and not found or rule == "excluded" and found:
+                    failures.append(f"{k} · {rule} · {term}")
+        content = "\n".join(" ".join(v) if isinstance(v, list) else v for v in values.values())
+        if (unsupported_claim(content, req.facts)
+                or set(re.findall(r"\d+(?:[.,]\d+)*", content)) - set(re.findall(r"\d+(?:[.,]\d+)*", req.facts))
+                or set(re.findall(r"https?://\S+", content)) - set(re.findall(r"https?://\S+", req.facts))):
+            failures.append("Confirm product claims before using this suggestion.")
+        if failures:
+            warnings.extend(failures)
+        elif copy not in options:
+            options.append(copy)
+            labels.append(["Natural", "Search focused", "Commercial"][index])
+    if not options:
+        raise HTTPException(409, "No valid option. " + " / ".join(dict.fromkeys(warnings))[:500])
+    return dict(options=options, labels=labels, warnings=warnings[:10], questions=raw.get("questions", [])[:10])
+
+
 def write_copy(req, client, *, correction=None, recovering=False):
     # Keep unreviewed observations and rejected values out of every writer and decision request.
     original_request = req
     resolved = {r.field for r in req.fact_sheet if r.status != "pending"}
     req = req.model_copy(update={"facts": req.confirmed_facts(), "fact_sheet": [], "seller_prompts": []})
     data = req.model_dump(exclude={"photo_ids", "use_photos", "pipeline", "fact_sheet"})
+    for field in ("editor", "action", "paragraph", "placement_fields"):
+        data.pop(field, None)
     data.pop("review_id", None)
     data.pop("optimize", None)
     data["evidence"].pop("recovery_tags", None)
@@ -1086,8 +1211,8 @@ Material alone does not establish solid construction, purity or finish. Avoid "s
 Write as a shopkeeper showing one piece to a curious customer. Use plain, conversational US
 English. Treat search terms as a guide to what buyers care about. Never string them together.
 Title: start with the seller seed if it naturally identifies this product. Name the item once.
-Add at most one distinguishing detail in ordinary English if it helps someone recognize this
-piece. Prefer under 15 words, maximum 140 characters. Avoid lists, redundant material terms,
+Include useful supported distinctions such as subject, size, material, design and buyer use
+in natural language. Prefer under 15 words, maximum 140 characters. Avoid lists, redundant material terms,
 gift pitches and clipped keyword grammar. When a color could sound like a material, use
 "-Colored" or choose a shape or pose instead. Never stack similar shade words. Keep articles
 before singular nouns, as in "with a Curved Handle". Prefer a familiar adjective to jargon.
@@ -1097,8 +1222,9 @@ length. Never restate the title as a definition or rename the item using synonym
 For decor, a visual detail can do the work of a benefit. For functional items, explain what
 a verified feature lets the buyer do. Mention a recipient only when it adds something specific.
 For a decorative piece with sparse facts, pick one memorable impression, such as a sense of
-movement, and let two visible details explain it. Aim for 30 to 45 words in two or three
-short sentences, each under 20 words. Stop there. Do not catalogue every surface or repeat
+movement, and let supported details explain it. Develop the opening into useful paragraphs.
+Aim for 100 to 160 words when evidence permits. Follow requested length when supplied.
+Offer relevant display ideas as suggestions and answer practical buyer questions. Do not catalogue every surface or repeat
 colors. Never direct the reader's gaze or say what catches their eye. Write the kind of line
 you would actually say to a customer. Use "you" only when it helps answer a buyer question.
 Check spatial relationships against every view. Do not link surface marks to movement, invent
@@ -1144,7 +1270,7 @@ Return all fields. When target is one field, revise that field and leave the oth
         # rejection of a tag allows the repair pass to propose replacements.
         disputed = str((correction or {}).get("issue", "")).removeprefix(
             "Check seller evidence for ").removesuffix(". Draft unchanged.").split(", ")
-        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9", "V10", "V11", "V12", "V13"}
+        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9", "V10", "V11", "V12", "V13", "V13.1"}
             and portfolio.selected == "Optimizer" and len(req.current.tags) == 13
             and set(req.current.tags) == set(portfolio.optimized)
             and not set(req.current.tags).intersection(disputed))
@@ -1164,7 +1290,7 @@ and ask privately. Only use a seller-confirmed claim if you can cite its exact s
 Write title_sources and section sources as full verbatim input lines including labels in
 their original language. No unconfirmed or inferred physical details anywhere in buyer copy.
 Title: lead with the product and verified material. Keep an already strong title if supported.
-Under 15 words, one useful distinction, no synonym chains. Make colors distinct from materials.
+Prefer under 15 words. Include useful confirmed distinctions and natural search phrases. Make colors distinct from materials.
 Description: keep useful modules in playbook order. Opening is required. Use the title's
 main product phrase naturally in the first 160 characters. Weave one telling detail into that
 first sentence instead of defining the item. Use a species of wood once instead of repeating
@@ -1416,6 +1542,14 @@ Reverse demand and competitor tags are market clues only. Prefer a supported mea
 over repeated variants of a component. Do not infer materials or use from competing shops. Require a separate family
 for each different confirmed feature, never for alternate word order or synonyms.
 """
+    if req.target in {"review", "editorial"} and req.editor:
+        data["editor"] = req.editor.model_dump(exclude_none=True)
+        prompt += """
+Respect editor settings in the final review. Preserve locked fields verbatim. Keep required
+phrases exactly in their assigned fields and omit excluded phrases. Follow the requested
+tone, length and style guidance in English or Thai when supported by confirmed facts.
+Never infer facts from keywords or style directions. Keep the listing in English.
+"""
     if recovering:
         prompt += """
 Reassess the last verified selection against confirmed facts only. The previous set failed
@@ -1429,13 +1563,28 @@ claims instead of guessing. Restore original eligible tags for duplicate or inte
 Replace unsupported tags with other supported alternatives. Cite exact full lines.
 """
         data["repair"] = correction
+    if req.target == "placements" and (not req.editor or not req.placement_fields):
+        raise HTTPException(409, "Choose the fields to update.")
+    editing = isinstance(req, WriteRequest) and req.editor and (text_only or req.target in {"tags","placements"})
+    if editing:
+        edited = ("title", "description") if req.target == "copy" else (req.target,)
+        if req.target == "placements":
+            edited = tuple(req.placement_fields)
+        data["edit_fields"] = edited
+        prompt += editor_prompt(req, data, edited)
+        size = 3 if req.action == "Alternatives" else 1
+        schema = {"type":"object", "required":["options", "questions"], "properties":{
+            "questions":{"type":"array", "items":{"type":"string"}},
+            "options":{"type":"array", "minItems":size, "maxItems":size,
+                "items":{"type":"object", "required":list(edited),
+                         "properties":{k:schema["properties"][k] for k in edited}}}}}
     parts = []
     if req.use_photos and req.target != "modules":
         for image_id in req.photo_ids[:3]:
             record = db.get_image_record(image_id)
             if not record:
                 raise HTTPException(409, "A reference photo is missing. Reload the draft.")
-            if (text_only or req.target in {"discovery","review","factsheet"}) and record.get("operation") != "upload":
+            if (editing or text_only or req.target in {"discovery","review","factsheet"}) and record.get("operation") != "upload":
                 raise HTTPException(409, "For product checks, place original uploads first or turn off photo review.")
             with Image.open(db.OUTPUTS_DIR / image_id) as im:
                 im.thumbnail((960, 960))
@@ -1443,7 +1592,7 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
                 im.convert("RGB").save(buf, "JPEG", quality=88)
                 parts.append({"type": "image", "mime_type": "image/jpeg",
                               "data": base64.b64encode(buf.getvalue()).decode()})
-    if req.locked_tags and req.target in {"review", "tags", "all", "editorial"}:
+    if req.locked_tags and req.target in {"review", "tags", "placements", "all", "editorial"}:
         data["locked_tags"] = req.locked_tags
         prompt += ("Keep every locked_tags phrase in the tags and assess it explicitly. "
                    "Locks are preferences, never proof of product facts. Do not invent support for them.")
@@ -1467,6 +1616,8 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
             response_format={"type": "text", "mime_type": "application/json",
                              "schema": schema},
         )
+        if editing:
+            return editor_options(req, edited, json.loads(result.output_text))
         if text_only:
             raw = json.loads(result.output_text)
             proposal = Proposal.model_validate({**req.current.model_dump(), **{k:raw[k] for k in edited},
@@ -1481,6 +1632,8 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
             errors = [dict(field=e["loc"], problem=e["type"]) for e in exc.errors()[:8]]
             return write_copy(original_request, client, correction={"validation": errors})
         raise HTTPException(502, "The writer returned invalid copy. Your fields were kept. Try again or edit manually.")
+    except HTTPException:
+        raise
     except Exception as exc:
         code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
         logging.getLogger(__name__).warning("Listing writer failure target=%s type=%s status=%s",
@@ -1525,7 +1678,7 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
                     if portfolio_value(tags, candidates, rows, support) < portfolio_value(baseline, candidates, rows, support):
                         raise HTTPException(409, "Recheck the proposed changes. Keep the selected tags above the historical baseline.")
             fields = Copy(title=proposal.title, tags=tags, description=proposal.render())
-            recover = bool(portfolio and portfolio.scoring_version == "V13")
+            recover = bool(portfolio and portfolio.scoring_version in {"V13", "V13.1"})
             while rejected := check_editorial_claims(client, proposal, req.facts, recover=recover):
                 excluded.update(rejected)
                 pins = {research.phrase_key(t) for t in req.locked_tags}
@@ -1790,7 +1943,7 @@ def get_draft(listing_id: UUID, revision: int | None = None):
 
 
 @router.get("/{listing_id}/keywords")
-def keyword_history(listing_id: UUID, before: int | None = Query(default=None, ge=1)):
+def keyword_history(listing_id: UUID, before: int | None = Query(default=None, ge=1), copy: bool = False):
     """Read a bounded projection of existing revisions, newest first."""
     with db.get_conn() as conn:
         rows = conn.execute("""SELECT revision, saved_at, body FROM listing_versions
@@ -1800,6 +1953,9 @@ def keyword_history(listing_id: UUID, before: int | None = Query(default=None, g
     for row in rows[:20]:
         body = json.loads(row["body"])
         evidence = body.get("evidence") or {}
+        if copy:
+            revisions.append(dict(revision=row["revision"], copy=body.get("fields")))
+            continue
         measured = {}
         for group in (evidence.get("history"), evidence.get("keywords"),
                       (evidence.get("adaptive") or {}).get("rows"), evidence.get("tag_checks")):

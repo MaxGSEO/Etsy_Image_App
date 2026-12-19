@@ -910,7 +910,7 @@
               <label>English search phrase<input class="text-input" id="lsSeed" maxlength="40" placeholder="Defaults to the working name" /></label>
               <label>Competitor listing URLs or IDs (up to 5)<textarea id="lsLinks" rows="2"></textarea></label>
               <label><input type="checkbox" id="lsAdaptive" checked /> Adaptive research · Below 2 tags with 20+ clicks, check up to 3 comparable shops and run a focused eRank search. Otherwise, if fewer than 7 tags have estimates or fewer than 3 reach 20 searches, run up to four related searches across product and photo clusters and check up to 20 new phrases. If fewer than 13 distinct supported tag families remain, check one extra batch of up to 20 phrases.</label>
-              <label><input type="checkbox" id="lsCumulative" checked /> Keyword Research V13 · Limit generic tags to three, weight demand by product fit and recheck replacements after evidence disputes. Reuse product assessments while facts and photos match. Recheck rejected historical tags with 20+ clicks independently. Compare up to two strong portfolios from 20 revisions. Keep the better verified history when the new set scores lower. Changed product details start fresh.</label>
+              <label><input type="checkbox" id="lsCumulative" checked /> Hybrid keyword research · Limit generic tags to three, weight demand by product fit and recheck replacements after evidence disputes. Reuse product assessments while facts and photos match. Recheck rejected historical tags with 20+ clicks independently. Compare up to two strong portfolios from 20 revisions. Keep the better verified history when the new set scores lower. Changed product details start fresh.</label>
               <label><input type="checkbox" id="lsOptimize" checked /> Hybrid selection · Decision 2 checks three keyword orders. The optimizer rewards agreement, clicks, CTR and specific, distinct terms. Uncheck to use the model’s portfolio choice with the history safeguard. An incomplete selection can trigger one more review from verified history.</label>
               <label id="lsReverseOption" hidden><input type="checkbox" id="lsReverse" /> Rank competitors with Scrapier · 10 credits per focused search. Fall back to eRank when unavailable.</label>
               <label id="lsAutocompleteOption" hidden><input type="checkbox" id="lsAutocomplete" /> Add Scrapier autocomplete · <span id="lsAutocompleteNote">10 credits</span></label>
@@ -930,12 +930,38 @@
             <button id="lsToggle" class="text-btn" aria-controls="lsEvidence" aria-expanded="false">View research</button>
           </div>
           <p id="lsMeta"></p>
+          <section class="le" aria-label="AI Listing Editor">
+            <div class="ls-row"><strong>AI Listing Editor</strong>
+              <button class="text-btn" id="lsUndoEdit" disabled>Undo</button>
+              <button class="text-btn" id="lsEditHistory">History</button>
+            </div>
+            <div class="le-controls">
+              <label>Length<select id="lsLength"><option value="Short">Short · 50–80</option><option value="Standard" selected>Standard · 100–160</option><option value="Detailed">Detailed · 180–250</option></select></label>
+              <label>Tone<select id="lsTone"><option>Natural</option><option>Warm</option><option>Premium</option></select></label>
+            </div>
+            <textarea id="lsDirections" rows="2" maxlength="1200" aria-label="AI instructions" placeholder="Give directions in Thai or English. Buyer copy stays in English."></textarea>
+            <details id="lsSections"><summary>Description sections</summary><div></div><small>Only supported details will be included. Length is a guide.</small></details>
+            <details id="lsPlacement"><summary>Choose keywords <span id="lsPlacementCount"></span></summary>
+              <small>Required uses the exact phrase. Preferred allows natural wording. Excluded keeps it out. Keywords are never evidence of product facts.</small>
+              <div class="ls-row"><input class="text-input" id="lsFindTerm" maxlength="100" placeholder="Find or add a phrase" aria-label="Find or add a phrase"><button class="ghost-btn" id="lsAddTerm">Add</button></div>
+              <div class="le-scroll"><table><thead><tr><th>Phrase · searches / clicks</th><th>Title</th><th>Description</th><th>Tags</th></tr></thead><tbody id="lsTermRows"></tbody></table></div>
+            </details>
+            <div id="lsPlacementStatus" aria-live="polite"></div>
+            <div class="ls-row">
+              <button class="primary-btn" data-edit="copy">Rewrite title &amp; description</button>
+              <button class="ghost-btn" id="lsInclude">Include missing keywords</button>
+            </div>
+            <small>Preview edits before applying. Save the product to keep settings and versions.</small>
+          </section>
 
           <p id="lsWarning" role="status" hidden></p>
           <div class="ls-field">
             <div class="ls-row"><h2><label for="lsTitle">Title</label></h2><span id="lsTitleCount"></span>
               <button class="text-btn" data-copy="title">Copy</button></div>
             <textarea id="lsTitle" rows="1" placeholder="Write a title or generate a draft"></textarea>
+            <div class="le-tools"><button class="ghost-btn" data-edit="title">Regenerate title</button>
+              <button class="text-btn" data-edit="title" data-action="Improve">Improve</button>
+              <button class="text-btn" data-edit="title" data-action="Alternatives">3 alternatives</button><label><input type="checkbox" data-lock-copy="title"> Lock title</label></div>
             <div class="ls-highlight" id="lsTitleHighlight" hidden></div>
           </div>
           <div class="ls-field">
@@ -943,6 +969,8 @@
               <span id="lsTagCount"></span><button class="text-btn" data-copy="tags">Copy</button></div>
             <div id="lsChips"></div>
             <textarea aria-label="Tags separated by commas" rows="3" id="lsTags" placeholder="Type tags separated by commas"></textarea>
+            <div class="le-tools"><button class="ghost-btn" data-edit="tags">Regenerate tags</button>
+              <button class="text-btn" data-edit="tags" data-action="Alternatives">3 alternatives</button><label><input type="checkbox" data-lock-copy="tags"> Lock tags</label></div>
             <p id="lsTagError" role="alert"></p>
             <div class="ls-row" id="lsVerification" hidden>
               <span id="lsCoverage" role="status"></span>
@@ -954,6 +982,9 @@
             <div class="ls-row"><h2><label for="lsDescription">Description</label></h2>
               <button class="text-btn" data-copy="description">Copy</button></div>
             <textarea id="lsDescription" rows="5" maxlength="20000" placeholder="Tell buyers what they will receive."></textarea>
+            <div class="le-tools"><button class="ghost-btn" data-edit="description">Regenerate description</button>
+              <button class="text-btn" data-edit="description" data-action="Expand">Expand</button><button class="text-btn" data-edit="description" data-action="Improve SEO">Improve SEO</button><select id="lsParagraph" aria-label="Paragraph to regenerate"></select><small id="lsWords"></small>
+              <button class="text-btn" data-edit="description" data-action="Alternatives">3 alternatives</button><label><input type="checkbox" data-lock-copy="description"> Lock description</label></div>
             <button class="text-btn" id="lsBuildSections">Build modular description</button>
             <details id="lsSectionSources" hidden><summary>Confirmed facts used</summary><div></div></details>
             <div class="ls-highlight" id="lsDescriptionHighlight" hidden></div>

@@ -202,6 +202,57 @@ class ListingsTest(unittest.TestCase):
                 self.assertEqual(result.status_code, code)
                 self.assertNotIn("private-provider-details", result.text)
 
+    def test_editor_required_excluded_locked_and_history(self):
+        ai = Mock()
+        editor = dict(instructions="เน้นรูปช้าง", keywords=[
+            dict(phrase="teak elephant", title="required"),
+            dict(phrase="gift", title="excluded")])
+        req = dict(name="Teak elephant", facts="Teak elephant", current=self.fields, editor=editor,
+                   target="title", action="Alternatives", pipeline="hydrogen")
+        ai.interactions.create.return_value.output_text = json.dumps(dict(options=[
+            dict(title="Teak Elephant Gift"), dict(title="Elephant"), dict(title="Walking Teak Elephant")]))
+        with patch.object(self.app, "get_genai_client", return_value=ai):
+            call = lambda: self.client.post("/api/listings/generate", json=req)
+            result = call()
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.json()["labels"],["Commercial"])
+            self.assertEqual(result.json()["options"][0]["tags"],self.fields["tags"])
+            self.assertIn(editor["instructions"],ai.interactions.create.call_args.kwargs["input"][-1]["text"])
+            editor["locked"] = ["title"]
+            self.assertEqual(call().status_code,409)
+            ai.interactions.create.assert_called_once()
+            req.update(target="description", paragraph=1, action="Expand",
+                       current=dict(self.fields, description="Keep this.\n\nReplace."))
+            ai.interactions.create.return_value.output_text=json.dumps(dict(options=[dict(description="Changed.")]))
+            self.assertEqual(call().json()["options"][0]["description"],"Keep this.\n\nChanged.")
+            req.update(target="placements",placement_fields=["title"],paragraph=None)
+            self.assertEqual(call().status_code,409)
+            editor["locked"]=[]
+            ai.interactions.create.return_value.output_text=json.dumps(dict(options=[dict(title="Gifts")]))
+            self.assertEqual(call().status_code,409)
+        self.assertEqual(self.client.put(self.path,json=dict(self.data,editor=editor)).status_code,200)
+        self.assertEqual(self.client.get(self.path).json()["editor"]["instructions"],editor["instructions"])
+        history=self.client.get(self.path+"/keywords?copy=true").json()
+        self.assertEqual(history["revisions"][0]["copy"],self.fields)
+
+    def test_editor_tag_requirements_and_coverage_weights(self):
+        import listings as l, research
+        c=l.IntentChoice(phrase="shelf decor",family="shelf",intent="Use",reason="Test",fit="Use",decision="Broad")
+        row=research.Keyword(phrase=c.phrase,clicks="20",ctr="50%",competition="999,999")
+        self.assertEqual(l.demand_weight(c,row),.85)
+        for k,v in [("clicks","< 20"),("ctr","49%"),("competition","Unknown"),("competition","1,000,000")]:
+            self.assertEqual(l.demand_weight(c,row.model_copy(update={k:v})),.35)
+        req=l.WriteRequest(name="Elephant",current=self.fields,target="tags",locked_tags=["teak elephant"],
+            editor=dict(keywords=[dict(phrase="walking elephant",tags="required")]))
+        tags=["teak elephant","walking elephant"]+["elephant "+chr(97+n) for n in range(11)]
+        raw={"options":[{"tags":tags}]}
+        self.assertEqual(l.editor_options(req,["tags"],raw)["options"][0].tags,tags)
+        for i in [0,1]:
+            altered=tags.copy()
+            altered[i]="other"
+            with self.assertRaises(l.HTTPException):
+                l.editor_options(req,["tags"],{"options":[{"tags":altered}]})
+
     def test_access(self):
         with patch.dict(os.environ, APP_PASSWORD="test"):
             self.assertEqual(self.client.get("/api/listings").status_code, 401)

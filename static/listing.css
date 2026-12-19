@@ -384,3 +384,36 @@
   #lsManager .km-scroll {max-height:46dvh}
   #lsManager :is(th,td){padding:6px}
 }
+
+/* Listing editor */
+.le {padding:16px;border:1px solid var(--border-strong);border-radius:16px;background:#ffffff04;margin:12px 0 20px}
+.le .ls-row,.le-tools {display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.le strong {margin-right:auto;font-size:17px}
+#listingWorkspace #lsFindTerm {flex:1;min-width:120px;width:auto}
+.le-tools button {min-height:32px}
+.le-controls {display:grid;grid-template-columns:1.4fr 1fr;gap:12px;margin:10px 0}
+.le-controls label,.le small,.le-tools label,#lsPlacementStatus {font-size:13px;color:#d7c7b4}
+.le-controls select,.le textarea {display:block;width:100%;margin-top:4px}
+.le details {margin:10px 0}
+.le summary {cursor:pointer;color:var(--accent)}
+.le details label {display:inline-flex;gap:6px;margin:6px 12px 6px 0}
+#lsPlacementStatus {white-space:pre-line;line-height:1.65}
+.le-scroll {max-height:310px;overflow:auto}
+.le-scroll table {width:100%;border-collapse:collapse;font-size:13px}
+.le-scroll th {position:sticky;top:0;background:#30251c;text-align:left;color:#f5e9d7}
+.le-scroll :is(td,th) {padding:6px 3px;border-bottom:1px solid var(--border-strong)}
+.le-scroll td:first-child {min-width:125px}
+.le-scroll td small {display:block}
+#listingWorkspace .le-scroll select {padding:6px 3px;font-size:13px;width:108px}
+.le-scroll select[data-rule=required] {color:var(--accent)}
+.le-scroll select[data-rule=excluded] {color:#ffb09d}
+.le-tools label {display:flex;align-items:center;gap:4px}
+.le-tools select {max-width:100%}
+#lsProposal.le-compare {width:min(94%,1140px)}
+.le-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+#lsProposal .le-options label,.le-old {background:#ffffff06;padding:14px;border:1px solid var(--border-strong);border-radius:12px;overflow-wrap:anywhere}
+#lsProposal .le-options label:has(:checked) {border-color:var(--accent);background:#e5b06e0c}
+.le-options p,.le-old p {white-space:pre-wrap;line-height:1.55}
+.le-options ins {color:#aee3bb;text-decoration:none;background:#71d49c13}
+.le-old del {color:#ffb8a4}
+@media(max-width:580px){.le-controls{grid-template-columns:1fr}.le{padding:10px}.le .ls-row>*{max-width:100%}}
