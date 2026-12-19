@@ -441,7 +441,7 @@ const listing = (() => {
     const list = [...choices].sort((a,b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
     const scored = list.filter(c => c.opportunity != null && selected.has(key(c.phrase))).length;
     return '<details class="ls-alternatives"><summary>Commercial opportunity · ' + scored + '/' + tags.length +
-      ' selected tags scored</summary><p>' + (['V8','V9','V10'].includes(version) ?
+      ' selected tags scored</summary><p>' + (['V8','V9','V10','V11'].includes(version) ?
         escapeHtml(version) + ' · Up to 40 points for fit, 10 for searches, 22 for clicks, 18 for CTR and 10 for lower competition. Low or unknown clicks reduce the CTR weight. Generic queries and repeated concepts lose portfolio points. ' :
         'Earlier scoring · Up to 40 points for relevance, 20 for searches, 15 for clicks, 10 for CTR and 15 for lower competition. ') +
       'Missing signals earn no points. &lt; 20 is a low evidence tier. ' +
@@ -480,6 +480,18 @@ const listing = (() => {
     const rows = keywordMap();
     const original = sets.Original;
     const option = portfolio.optimized || [];
+    const orderEntries = Object.entries(portfolio.order_sets || {});
+    const stability = portfolio.scoring_version === 'V11' ?
+      '<details><summary>Three-order consensus · ' +
+      option.filter(t => new Set(portfolio.order_labels?.[t] || []).size === 1).length +
+      ' of ' + option.length + ' unanimous</summary><p>Stability contributes ' +
+      Number(portfolio.stability_points || 0).toFixed(0) +
+      ' points. Two per unanimous tag, plus one for each valid order portfolio containing it. ' +
+      orderEntries.length + '/3 portfolios preserved all required intents and locks.</p>' +
+      orderEntries.map(([name, tags]) => '<p>' + escapeHtml(name) + ' · ' +
+        Number(portfolio.order_values[name]).toFixed(1) + ' pts<br>' + escapeHtml(tags.join(', ')) + '</p>').join('') +
+      '<ul>' + option.map(t => '<li>' + escapeHtml(t) + ' · ' +
+        escapeHtml((portfolio.order_labels?.[t] || []).join(' / ')) + '</li>').join('') + '</ul></details>' : '';
     const comparison = option.length ? '<p>' + (portfolio.recovered ? 'Recovered using verified history. ' : '') +
       (winners.Overall ? 'Decision 2 · ' + escapeHtml(winners.Overall) + ' (' +
       portfolio.values[winners.Overall].toFixed(1) + ' pts). ' : 'Only one distinct proposal. ') +
@@ -487,7 +499,7 @@ const listing = (() => {
       ' pts. Optimizer · ' + portfolio.optimized_value.toFixed(1) + ' pts (' +
       (portfolio.search_complete ? 'optimal for this score' : 'search limit reached') + ').</p>' +
       '<p><strong>Optimizer' + (portfolio.selected === 'Optimizer' ? ' · Selected' : '') +
-      '</strong><br>' + escapeHtml(option.join(', ')) + '</p>' : '';
+      '</strong><br>' + escapeHtml(option.join(', ')) + '</p>' + stability : '';
     if (!winners.Overall) return '<details><summary>Tag portfolio</summary>' + comparison + '</details>';
     const items = Object.entries(sets).map(([name, tags]) => {
       const added = tags.filter(t => !original.includes(t));
@@ -1713,7 +1725,7 @@ const listing = (() => {
     progress('Reviewing the listing with Gemini…');
     const request = {...product, current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
-      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement','V10 supplement'].includes(r.source)) && evidence.keywords.length < 60;
+      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement','V10 supplement','V11 supplement'].includes(r.source)) && evidence.keywords.length < 60;
     let result = await api('/generate', {...request, supplement: canExpand});
     if (result.needs_supplement) {
       progress('Fewer than 13 supported tag families. Finding additional searches from confirmed facts…');
@@ -1724,7 +1736,7 @@ const listing = (() => {
       if (alternatives.length) {
         progress('Checking ' + alternatives.length + ' additional phrases with eRank…');
         const rows = await api('/research', {tags:[], alternatives});
-        evidence.keywords.push(...rows.map(r => ({...r, source:'V10 supplement'})));
+        evidence.keywords.push(...rows.map(r => ({...r, source:'V11 supplement'})));
         change();
         render();
       }

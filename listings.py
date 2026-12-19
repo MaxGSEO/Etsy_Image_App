@@ -115,6 +115,10 @@ class IntentChoice(BaseModel):
 
 
 class PortfolioReview(BaseModel):
+    order_labels: dict[research.Tag, Annotated[list[Literal["Core","Detail","Broad","Skip"]], Field(min_length=3, max_length=3)]] = Field(default_factory=dict, max_length=60)
+    order_sets: dict[str, Annotated[list[research.Tag], Field(min_length=13, max_length=13)]] = Field(default_factory=dict, max_length=3)
+    order_values: dict[str, float] = Field(default_factory=dict, max_length=3)
+    stability_points: float = 0
     scoring_version: str = "V7"
     optimized: list[research.Tag] = Field(default_factory=list, max_length=13)
     optimized_value: float | None = None
@@ -391,14 +395,14 @@ def marginal_value(item, row, overlap, shops):
             - specificity_penalty(item) - (18 if generic_competition(item, row) else 0))
 
 
-def portfolio_value(tags, by_tag, rows, support):
+def portfolio_value(tags, by_tag, rows, support, bonus=None):
     """Order-independent score. Discount the nearest overlapping phrase for every slot."""
     words = {t:semantic_terms(t) for t in tags}
     score = 12 * len({by_tag[t].intent for t in tags})
     for t in tags:
         overlap = max((overlap_cost(words[t], s, rows[t], rows[other])
                        for other,s in words.items() if other != t), default=0)
-        score += marginal_value(by_tag[t], rows[t], overlap, support.get(t, 0))
+        score += (bonus or {}).get(t, 0) + marginal_value(by_tag[t], rows[t], overlap, support.get(t, 0))
     return round(score, 2)
 
 
@@ -410,7 +414,7 @@ def signature(phrase):
                          if t not in {"a", "the", "of", "for", "and"})
 
 
-def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, limit=30000):
+def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, limit=30000, *, bonus=None):
     """Branch and bound for the portfolio score, seeded by the best complete portfolio."""
     key = research.phrase_key
     pool = {t:c for t,c in by_tag.items() if t in allowed and c.fit in {"Seller","Photo","Use"}
@@ -422,9 +426,9 @@ def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, l
     words = {t:semantic_terms(t) for t in pool}
     costs = {a:{b:overlap_cost(words[a], words[b], rows[a], rows[b])
                 for b in pool if b != a} for a in pool}
-    base = {t:marginal_value(c, rows[t], 0, support.get(t,0)) for t,c in pool.items()}
+    base = {t:(bonus or {}).get(t, 0) + marginal_value(c, rows[t], 0, support.get(t,0)) for t,c in pool.items()}
     best = list(incumbent)
-    value = portfolio_value(best, by_tag, rows, support)
+    value = portfolio_value(best, by_tag, rows, support, bonus)
     nodes = 0
     exhausted = False
     options = sorted((t for t in pool if t not in pins and
@@ -472,7 +476,7 @@ def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, l
 
     visit(pins, options, {pool[t].intent for t in pins}, sum(base[t] for t in pins),
           [max((costs[t][s] for s in pins if t!=s), default=0) for t in pins])
-    return best, portfolio_value(best, by_tag, rows, support), nodes, not exhausted
+    return best, portfolio_value(best, by_tag, rows, support, bonus), nodes, not exhausted
 
 
 def select_intents(choices, allowed, rows=None, strategy="Original", locked=(), support=None):
@@ -626,6 +630,56 @@ def decide_tags(client, req, photos, choices):
     choices.sort(key=lambda c: {"Core":0, "Detail":0, "Broad":1, "Skip":2}[c.decision])
 
 
+def ordered_decisions(client, req, photos, choices):
+    """Move each candidate through three positions without changing the evidence."""
+    if not req.optimize or len(choices) < 13:
+        decide_tags(client, req, photos, choices)
+        return {}
+    key = research.phrase_key
+    choices.sort(key=lambda c: key(c.phrase))
+    ballots = {key(c.phrase): [] for c in choices}
+    for i in range(3):
+        offset = i * len(choices) // 3
+        batch = [c.model_copy() for c in choices[offset:] + choices[:offset]]
+        decide_tags(client, req, photos, batch)
+        for c in batch:
+            ballots[key(c.phrase)].append((c.decision, c.confidence))
+    labels = {}
+    for c in choices:
+        votes = ballots[key(c.phrase)]
+        seq = labels[key(c.phrase)] = [v for v,_ in votes]
+        # Majority, with a conservative tie break for three distinct labels.
+        c.decision = max(("Skip","Broad","Detail","Core"), key=seq.count)
+        scores = [p for v,p in votes if v == c.decision]
+        c.confidence = sum(scores) / len(scores)
+    choices.sort(key=lambda c: {"Core":0, "Detail":0, "Broad":1, "Skip":2}[c.decision])
+    return labels
+
+
+def order_portfolios(labels, by_tag, allowed, locked, required, rows, support):
+    """Compare order-specific choices under one common set of consensus constraints."""
+    if not labels:
+        return {}, {}
+    proposals = {}
+    for i in range(3):
+        pool = {t for t in allowed if labels[t][i] != "Skip" or t in locked}
+        ranked = []
+        for t,c in by_tag.items():
+            if t not in pool:
+                continue
+            variant = c.model_copy(update={"decision": c.decision if t in locked else labels[t][i]})
+            variant.opportunity = commercial_opportunity(variant, rows[t])
+            ranked.append(variant)
+        ranked.sort(key=lambda c: research.phrase_key(c.phrase))
+        tags = select_intents(ranked, pool, rows, "Marginal", locked=locked, support=support)
+        if len(tags) == 13 and required <= {by_tag[t].intent for t in tags}:
+            proposals[f"Order {i+1}"] = tags
+    # At most five points per tag: two for unanimous priority, one per valid portfolio.
+    bonus = {t: 2 * (len(set(seq)) == 1) + sum(t in ts for ts in proposals.values())
+             for t,seq in labels.items()}
+    return proposals, bonus
+
+
 def prioritize_verified(req, choices, rows, allowed):
     """Honor manual locks first. Recover specific proven phrases without losing intents."""
     key = research.phrase_key
@@ -675,7 +729,7 @@ def prioritize_verified(req, choices, rows, allowed):
     return locks
 
 
-def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=None):
+def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=None, order_labels=None):
     if len(proposal.tags) != 13:
         return
     choices = proposal.choices
@@ -712,15 +766,22 @@ def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=
         if (len(tags) == 13 and intents <= {by_tag[t].intent for t in tags}
                 and not any(set(tags) == set(other) for other in sets.values())):
             sets[strategy] = tags
-    values = {name:portfolio_value(tags, by_tag, rows, support) for name,tags in sets.items()}
+    orders_by_name, bonus = order_portfolios(order_labels, by_tag, allowed, locked, intents, rows, support)
+    values = {name:portfolio_value(tags, by_tag, rows, support, bonus) for name,tags in sets.items()}
+    order_values = {name:portfolio_value(tags, by_tag, rows, support, bonus) for name,tags in orders_by_name.items()}
     history = [name for name,tags in sets.items()
                if any(set(tags) == {research.phrase_key(t) for t in group}
                       for group in req.evidence.previous_sets)]
     baseline = max(history, key=values.get, default="")
     best = max(values, key=values.get)
+    all_values = {**values, **order_values}
+    seed = {**sets, **orders_by_name}[max(all_values, key=all_values.get)]
     optimized, points, nodes, complete = optimize_tags(
-        by_tag, rows, allowed, support, sets[best], locked, intents)
-    comparison = dict(scoring_version="V10", optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
+        by_tag, rows, allowed, support, seed, locked, intents, bonus=bonus)
+    comparison = dict(scoring_version="V11" if order_labels else "V10",
+                      order_labels=order_labels or {}, order_sets=orders_by_name, order_values=order_values,
+                      stability_points=sum(bonus.get(t, 0) for t in optimized),
+                      optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
     if len(sets) == 1:
         chosen = "Optimizer" if req.optimize else "Original"
         proposal.tags = optimized if req.optimize else sets["Original"]
@@ -973,7 +1034,7 @@ Return all fields. When target is one field, revise that field and leave the oth
         # rejection of a tag allows the repair pass to propose replacements.
         disputed = str((correction or {}).get("issue", "")).removeprefix(
             "Check seller evidence for ").removesuffix(". Draft unchanged.").split(", ")
-        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9", "V10"}
+        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9", "V10", "V11"}
             and portfolio.selected == "Optimizer" and len(req.current.tags) == 13
             and set(req.current.tags) == set(portfolio.optimized)
             and not set(req.current.tags).intersection(disputed))
@@ -1146,11 +1207,11 @@ These phrases are research candidates only. Do not include them in the public li
             protected.update(research.phrase_key(t) for group in req.evidence.previous_sets for t in group)
             fresh_terms = req.evidence.measurements(fresh=True)
             support = req.evidence.shop_counts
-            ordered = sorted((t for t in rows if t in allowed),
+            ordered = sorted(sorted(allowed),
                              key=lambda t:(t in protected,
                                            research.demand_level(rows[t].clicks) == 2 and not research.saturated(rows[t]),
                                            research.demand_level(rows[t].searches) == 2 and not research.saturated(rows[t]),
-                                           rows[t].source == "V10 supplement",
+                                           rows[t].source in {"V10 supplement", "V11 supplement"},
                                            rows[t].source in {"V5 supplement", "V6 supplement", "V7 supplement", "V8 supplement", "V9 supplement"},
                                            support.get(t, 0) >= 2, research.demand_level(rows[t].searches),
                                            not research.saturated(rows[t]), t in fresh_terms), reverse=True)
@@ -1303,7 +1364,7 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             replacements = []
             if preserve_selection:
                 proposal.tags = list(req.current.tags)
-            elif (portfolio and portfolio.scoring_version in {"V9", "V10"} and correction
+            elif (portfolio and portfolio.scoring_version in {"V9", "V10", "V11"} and correction
                   and str(correction.get("issue", "")).startswith("Check seller evidence for ")
                   and set(disputed).intersection(req.current.tags)):
                 proposal.tags = repair_disputed_tags(req, candidates, rows, disputed)
@@ -1399,7 +1460,7 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             proposal.choices.append(IntentChoice(phrase=term, intent="Product", family="Unassessed",
                                    fit="Uncertain", reason="No individual assessment returned."))
         if req.pipeline == "hydrogen":
-            decide_tags(client, req, parts[:-1], proposal.choices)
+            order_labels = ordered_decisions(client, req, parts[:-1], proposal.choices)
             allowed -= {research.phrase_key(c.phrase) for c in proposal.choices if c.decision == "Skip"}
         for c in proposal.choices:
             c.opportunity = commercial_opportunity(c, rows[research.phrase_key(c.phrase)])
@@ -1427,7 +1488,7 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
                     return result
             raise HTTPException(409, "Cannot verify a full tag set. Check relevance and measurements in Keyword Manager.")
         if req.pipeline == "hydrogen":
-            review_portfolio(client, req, parts[:-1], proposal, rows, allowed, recovered=locks)
+            review_portfolio(client, req, parts[:-1], proposal, rows, allowed, recovered=locks, order_labels=order_labels)
         recovered = [t for t in locks if t not in req.locked_tags and t in proposal.tags]
         if recovered:
             proposal.summary = ("Retained verified history: " + ", ".join(recovered) + ". " + proposal.summary)[:2000]

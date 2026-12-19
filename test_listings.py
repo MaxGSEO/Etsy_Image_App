@@ -758,6 +758,41 @@ class ListingsTest(unittest.TestCase):
         asyncio.run(research.carry_history(None,fresh,previous,[],self.path.split("/")[-1]))
         self.assertEqual(fresh.previous_sets,[sets[0],sets[2]])
 
+    def test_v11_orders_consensus_and_fail_closed(self):
+        import listings as l, research as r
+        req=l.WriteRequest(name="Object",current=self.fields,evidence=r.Evidence(),optimize=True)
+        tags=[f"item {i:02}" for i in range(16)]
+        choices=[l.IntentChoice(phrase=t,family=t,fit="Seller",intent="Product",reason="Test") for t in tags]
+        ai=Mock()
+        orders=[]
+        def decide(**kw):
+            order=[json.loads(v["instructions"].split("Tag: ")[-1]) for v in kw["questions"].values()]
+            orders.append(order)
+            i=(len(orders)-1)%3
+            votes={tags[0]:["Core","Detail","Skip"],tags[1]:["Broad","Core","Core"]}
+            return SimpleNamespace(answers={f"tag{n}":SimpleNamespace(choice=votes.get(t,["Detail"]*3)[i],
+                                      confidence=.8) for n,t in enumerate(order)})
+        ai.decisions.create.side_effect=decide
+        labels=l.ordered_decisions(ai,req,[],choices)
+        self.assertEqual(len({tuple(o) for o in orders}),3)
+        self.assertEqual({c.phrase:c.decision for c in choices if c.phrase in tags[:2]},
+                         {tags[0]:"Skip",tags[1]:"Core"})
+        self.assertEqual(l.ordered_decisions(ai,req,[],list(reversed(choices))),labels)
+        self.assertEqual(orders[:3],orders[3:])
+        by={c.phrase:c for c in choices}
+        rows={t:r.Keyword(phrase=t,checked_on=r.today()) for t in tags}
+        allowed=set(tags[1:])
+        sets,bonus=l.order_portfolios(labels,by,allowed,[tags[-1]],{"Product"},rows,{})
+        self.assertEqual(len(sets),3)
+        self.assertEqual(bonus[tags[-1]],5)
+        self.assertTrue(all(tags[0] not in ts and tags[-1] in ts for ts in sets.values()))
+        picked,score,_,done=l.optimize_tags(by,rows,allowed,{},sets["Order 1"],[tags[-1]],{"Product"},bonus=bonus)
+        self.assertTrue(done)
+        self.assertEqual(score,l.portfolio_value(picked,by,rows,{},bonus))
+        ai.decisions.create.side_effect=[SimpleNamespace(answers={})]
+        with self.assertRaises(l.HTTPException):
+            l.ordered_decisions(ai,req,[],choices)
+
     def test_v10_click_protection_reaches_optimizer(self):
         import listings as l, research as r
         tags=[f"object {i}" for i in range(14)]
