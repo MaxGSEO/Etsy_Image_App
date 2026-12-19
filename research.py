@@ -96,9 +96,13 @@ def offer_exclusion(seed, title, ideas):
     if {"frame","framed"} & target and "display" in target:
         # A display of figures is different from a print, photo holder or flat frame.
         figures = {"figurine","figure","statue","sculpture","idol","murti"}
-        if any(offer_words(i.phrase) & figures for i in ideas) and not (
+        if not (
                 actual & (figures | {"shadowbox","diorama","relief"}) or {"shadow","box"} <= actual):
             return "No evidence of a three-dimensional display"
+    if "gong" in target and "bell" in actual and ("double" in actual or "or gong" in title.lower()):
+        return "Ambiguous bell or gong listing"
+    if "bell" in target and "gong" in actual and "gong" not in target:
+        return "Ambiguous bell or gong listing"
     if not target & actual:
         return "No product match in title"
     groups = [{"figurine","statue","sculpture","figure","murti"}, {"frame","framed","shadowbox"},
@@ -111,6 +115,11 @@ def offer_exclusion(seed, title, ideas):
     # A shared accessory or medium is insufficient for a subject-specific product.
     subject = set().union(*(offer_words(i.phrase) for i in ideas if i.cluster == "Subject"))
     subject &= target - {"stand","frame","framed","display","set","wood"}
+    if "ganesh" in actual:
+        actual.add("ganesha")
+    for motif in ("ganesha", "elephant"):
+        if motif in target and motif not in actual:
+            return "Missing product subject in title"
     if subject and not subject & actual:
         return "Missing subject in title"
     return ""
@@ -234,6 +243,8 @@ async def expand_keywords(session, req, result):
     roots = set(" ".join([result.seed,result.secondary]).split())
     vocabulary = set(" ".join(phrase_key(t) for t in [*req.tags, *e.alternatives]).split())
     vocabulary.update(roots)
+    if vocabulary & {"statue","figurine","sculpture","figure","statuette"}:
+        vocabulary.update({"statue","figurine","sculpture","figure","statuette"})
     vocabulary.update(w for phrases in groups.values() for t in phrases for w in t.split())
     vocabulary.update("for of with decor gift gifts lover lovers collector collectible collection art sculpture display accent ornament home".split())
     # Admit regular plurals without allowing unrelated items into the pool.
@@ -247,10 +258,11 @@ async def expand_keywords(session, req, result):
         if (term in seen or len(term) > 20 or len(tokens) < 2 or
                 not re.fullmatch(r"[a-z0-9][a-z0-9 '&-]*", term)):
             return
-        if not fallback and (not roots & tokens or not tokens <= vocabulary):
-            return
         level = demand_level(metric(item or {}, "avg_searches"))
         votes = support.get(term, 0)
+        if not fallback and (not roots & tokens or (tokens - vocabulary and
+                (len(tokens - vocabulary) > 1 or votes < 2))):
+            return
         score = (level == 2, votes >= 2, len(tokens & roots), level, bool(item), not fallback, votes)
         if term not in ranking or score > ranking[term]:
             ranking[term] = score
@@ -520,7 +532,7 @@ async def keyword_rows(session, sources):
     return rows
 
 
-def historical_demand(product_id):
+def historical_demand(product_id, portfolios=None):
     """Use the newest recorded observation per selected phrase in this product only."""
     with db.get_conn() as conn:
         records = conn.execute("SELECT body FROM listing_versions WHERE id=? ORDER BY revision DESC LIMIT 20",
@@ -531,7 +543,10 @@ def historical_demand(product_id):
         raw = body.get("evidence") or {}
         if raw.get("source") != "eRank" or raw.get("needs_review"):
             continue
-        selected = {phrase_key(t) for t in body.get("fields", {}).get("tags", [])}
+        ordered = list(dict.fromkeys(phrase_key(t) for t in body.get("fields", {}).get("tags", [])))
+        selected = set(ordered)
+        if portfolios is not None and len(ordered) == 13:
+            portfolios.append(ordered)
         for group in ("tag_checks", "adaptive", "keywords", "history"):
             items = (raw.get(group) or {}).get("rows") if group == "adaptive" else raw.get(group)
             for item in items or []:
@@ -551,23 +566,33 @@ async def carry_history(session, evidence, previous, tags, product_id=None):
     if not previous or previous.source != "eRank" or previous.needs_review:
         return
     rows = previous.measurements()
-    archive = historical_demand(product_id) if product_id else {}
+    saved_sets = []
+    archive = historical_demand(product_id, saved_sets) if product_id else {}
     for term, row in archive.items():
         if term not in rows or row.checked_on > rows[term].checked_on:
             rows[term] = row
     portfolios = []
-    for portfolio in [tags, *previous.previous_sets]:
+    for portfolio in [tags, *previous.previous_sets, *saved_sets]:
         normalized = list(dict.fromkeys(phrase_key(t) for t in portfolio))
         if (len(normalized) == 13 and all(t in rows and rows[t].checked_on for t in normalized)
                 and not any(set(normalized) == set(other) for other in portfolios)):
             portfolios.append(normalized)
+    # Shortlist the strongest distinct revisions before spending quota on rechecks.
+    # These metrics never bypass today's eligibility, lock or fit checks.
+    if saved_sets:
+        observed = {**rows, **evidence.measurements(fresh=True)}
+        def strength(group):
+            return (sum(demand_level(observed[t].searches) == 2 and not saturated(observed[t]) for t in group),
+                    sum(bool(demand_level(observed[t].searches)) for t in group),
+                    sum(demand_level(observed[t].clicks) == 2 for t in group))
+        portfolios.sort(key=strength, reverse=True)
     evidence.previous_sets = portfolios[:2]
     # Keep both complete sets ahead of high-demand alternatives, newest first.
     extra = [t for t,r in rows.items() if r.checked_on and demand_level(r.searches) == 2
              and 0 < len(t) <= 20 and not re.search(r"[,\r\n]",r.phrase)]
     extra.sort(key=lambda t: (not saturated(rows[t]), t in archive, demand_level(rows[t].clicks),
                               rows[t].checked_on), reverse=True)
-    wanted = list(dict.fromkeys([t for group in portfolios for t in group] + extra))[:40]
+    wanted = list(dict.fromkeys([t for group in evidence.previous_sets for t in group] + extra))[:40]
     fresh = evidence.measurements(fresh=True)
     stale = [t for t in wanted if t not in fresh and rows[t].checked_on != today()]
     for start in range(0, len(stale), BATCH_SIZE):
@@ -592,6 +617,27 @@ async def keyword_quota(session):
     if result["remaining"] == 0 and not result["unlimited"]:
         result["is_exhausted"] = True
     return result
+
+
+def reverse_demand(seed, related, ideas):
+    """Rank observed demand before buyer-copy generation. Bulk checks remain authoritative."""
+    anchors = offer_words(seed) - {"decor", "stand", "home", "gift", "display", "set", "wood", "tabletop"}
+    context = anchors.union(*(offer_words(i.phrase) for i in ideas))
+    vocabulary = context | {"gift","collector","collectible","collection","decor","accent","lover","art","display","home","ornament","stand"}
+    if context & {"statue","figurine","sculpture","figure","statuette"}:
+        vocabulary.update({"statue","figurine","sculpture","figure","statuette"})
+    ranked = {}
+    for item in related:
+        term = phrase_key(item["keyword"])
+        words = offer_words(term)
+        if (len(term) > 20 or len(words) < 2 or not words & anchors
+                or not re.fullmatch(r"[a-z0-9][a-z0-9 '&-]*", term)
+                or demand_level(metric(item, "avg_searches")) != 2
+                or not words <= vocabulary):
+            continue
+        ranked[term] = (len(words & anchors), len(words & context),
+                        demand_level(metric(item, "avg_clicks")), -len(words - context))
+    return sorted(ranked, key=ranked.get, reverse=True)
 
 
 async def collect(session, req):
@@ -620,7 +666,21 @@ async def collect(session, req):
             continue
         sources[term] = "Photo observation" if idea.basis == "Photo" else "Seller facts"
         evidence.ideas.append(idea)
-    related = await call(session, "list_related_keywords", keyword=seed, limit=12, country="usa")
+    related = await call(session, "list_related_keywords", keyword=seed, limit=200, country="usa")
+    reverse = reverse_demand(seed, related.get("keywords", []), evidence.ideas)
+    if len(reverse) < 3 and evidence.ideas:
+        # One broader query can surface measured language absent from a long-tail seed.
+        product = [phrase_key(i.phrase) for i in evidence.ideas if i.cluster in {"Product","Subject"}]
+        options = [t for t in product if t != seed and len(t) < len(seed) and offer_words(seed) & offer_words(t)]
+        if options:
+            anchor = max(options, key=lambda t:(len(offer_words(seed) & offer_words(t)), -len(t)))
+            try:
+                broader = await call(session, "list_related_keywords", keyword=anchor, limit=200, country="usa")
+                reverse = reverse_demand(seed, related.get("keywords", []) + broader.get("keywords", []), evidence.ideas)
+            except (ValueError, KeyError, RuntimeError):
+                evidence.warnings.append("Broader demand search unavailable. Using seed results.")
+    for term in reverse[:8]:
+        sources.setdefault(term, "Reverse demand")
     for item in related.get("keywords", [])[:12]:
         sources.setdefault(item["keyword"].strip().lower(), "eRank related")
     if req.autocomplete:
@@ -642,17 +702,37 @@ async def collect(session, req):
             evidence.warnings.append("Autocomplete unavailable. Only eRank data was used.")
     ranked = await call(session, "list_keyword_top_listings", keyword=seed, country="usa", limit=15)
     items = {int(i["listing_id"]): i for i in ranked["listings"]}
+    origins = dict.fromkeys(items, seed)
     selected = dict.fromkeys(req.listing_ids)
     shops = {items[i]["shop_name"] for i in selected if i in items}
     # Spend detail lookups on comparable shops first. Keep explicit links for audit.
     def exclusion(item):
         return offer_exclusion(seed, item.get("title") or "", evidence.ideas)
-    for key, item in sorted(items.items(), key=lambda pair:bool(exclusion(pair[1]))):
+    seed_terms = offer_words(seed)
+    comparable = {phrase_key(i["shop_name"]) for i in items.values() if not exclusion(i)}
+    if len(comparable) < 5 and len(selected) < 5 and evidence.ideas:
+        options = [*reverse, *(phrase_key(i.phrase) for i in evidence.ideas if i.cluster == "Product")]
+        query = next((t for t in options if t != seed and not offer_exclusion(seed, t, evidence.ideas)), "")
+        if query:
+            try:
+                more = await call(session, "list_keyword_top_listings", keyword=query, country="usa", limit=15)
+                for item in more["listings"]:
+                    key = int(item["listing_id"])
+                    items.setdefault(key, item)
+                    origins.setdefault(key, query)
+            except (ValueError, KeyError, RuntimeError):
+                evidence.warnings.append("Secondary competitor query unavailable. Using the initial results.")
+    def closeness(pair):
+        words = offer_words(pair[1].get("title") or "")
+        return (bool(exclusion(pair[1])), -len(seed_terms & words), pair[1].get("rank") or 999)
+    shops = {phrase_key(s) for s in shops}
+    for key, item in sorted(items.items(), key=closeness):
         if len(selected) >= 5:
             break
-        if item["shop_name"] not in shops:
+        shop = phrase_key(item["shop_name"])
+        if shop not in shops:
             selected[key] = None
-            shops.add(item["shop_name"])
+            shops.add(shop)
     for key in selected:
         item = items.get(key, {})
         try:
@@ -666,7 +746,7 @@ async def collect(session, req):
         evidence.offers.append(Offer(
             listing_id=key, exclusion=exclusion(row), title=row.get("title") or "Untitled", shop=row.get("shop_name") or "Unknown",
             price=f"{row.get('price', 'Unknown')} {row.get('currency_code') or ''}".strip(),
-            query=f"{seed} · #{item['rank']}" if item else "Supplied listing", tags=details.get("tags") or []))
+            query=f"{origins[key]} · #{item['rank']}" if item else "Supplied listing", tags=details.get("tags") or []))
     # A niche query can return only its seed. Include relevant competitor tags in the same batch.
     seed_words = set(seed.split()) - {"the", "for", "a", "and", "of", "in", "with"}
     counts = evidence.shop_counts
@@ -677,7 +757,7 @@ async def collect(session, req):
     recurring = [t for t,n in counts.items() if n >= 2 and t in sources
                  and seed_words.intersection(t.split())]
     head = [seed, *(phrase_key(i.phrase) for i in evidence.ideas)]
-    sources = {t:sources[t] for t in [*head,*sorted(recurring,key=lambda t:-counts[t])[:4],*sources]}
+    sources = {t:sources[t] for t in [*head,*sorted(recurring,key=lambda t:-counts[t])[:4],*reverse[:8],*sources]}
     terms = [t for t in sources if 0 < len(t) <= 40][:BATCH_SIZE]
     try:
         evidence.keywords = await keyword_rows(session, {t: sources[t] for t in terms})

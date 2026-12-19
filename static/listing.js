@@ -463,7 +463,7 @@ const listing = (() => {
     return '<details><summary>Research history · ' + kept.length + ' of ' + extra.length +
       ' additional phrases used</summary><p>Used only from history · ' +
       escapeHtml(kept.join(', ') || 'None') + '</p>' +
-      groups.map((group,i) => '<p><strong>' + (i ? 'Earlier' : 'Previous') + '</strong> · ' +
+      groups.map((group,i) => '<p><strong>' + (i ? 'History B' : 'History A') + '</strong> · ' +
         group.filter(t => selected.has(key(t))).length + '/13 retained<br>' +
         escapeHtml(group.join(', ')) + '</p>').join('') +
       '<p>Revised sets replace unavailable, duplicate or ineligible terms and restore missing intents. Identical sets are compared once.</p></details>';
@@ -478,12 +478,19 @@ const listing = (() => {
       const added = tags.filter(t => !original.includes(t));
       const removed = original.filter(t => !tags.includes(t));
       const measured = tags.filter(t => /^(?:[\d,]+|<\s*20)$/.test(rows.get(key(t))?.searches || '')).length;
-      return '<li><strong>' + escapeHtml(name) + (name === winners.Overall ? ' · Selected' : '') +
-        '</strong> · ' + (100 * scores.Overall[name]).toFixed(1) + '% preference · ' + measured +
+      return '<li><strong>' + escapeHtml(name) + (name === (portfolio.selected || winners.Overall) ? ' · Selected' : '') +
+        '</strong>' + (name === portfolio.baseline ? ' · Best eligible history' : '') +
+        (portfolio.values?.[name] != null ? ' · ' + portfolio.values[name].toFixed(1) + ' pts' : '') +
+        ' · ' + (100 * scores.Overall[name]).toFixed(1) + '% preference · ' + measured +
         '/13 with search data<p>' + (added.length ? 'Added · ' + escapeHtml(added.join(', ')) +
         '<br>Removed · ' + escapeHtml(removed.join(', ')) : escapeHtml(tags.join(', '))) + '</p></li>';
     }).join('');
     return '<details><summary>Tag portfolio · Decision 2' + (historical ? ' · Before editing' : '') + '</summary>' +
+      (portfolio.selected ? '<p>Decision 2 preferred ' + escapeHtml(winners.Overall) +
+        '. V6 selected ' + escapeHtml(portfolio.selected) +
+        '. Points reflect fit, demand, opportunity, shop support and distinct intents, discounted for overlap. ' +
+        (portfolio.baseline ? 'The strongest eligible historical set is the minimum score.' :
+          'No unchanged historical set qualified.') + '</p>' : '') +
       '<p>Best fit · ' + escapeHtml(winners.Fit) + ' · Demand · ' + escapeHtml(winners.Demand) +
       ' · Coverage · ' + escapeHtml(winners.Coverage) +
       (winners.Commercial ? ' · Commercial opportunity · ' + escapeHtml(winners.Commercial) : '') +
@@ -1571,7 +1578,9 @@ const listing = (() => {
     $('Alternatives').innerHTML = alternativeTable(copy.tags);
     if (alternativesOpen && $('Alternatives').firstChild) $('Alternatives').firstChild.open = true;
     $('EvidenceSource').textContent = evidence.source + ' · ' + evidence.keywords.length +
-      ' keywords · ' + evidence.offers.length + ' offers. ' +
+      ' keywords · ' + evidence.offers.filter(o => !o.exclusion).length + '/' + evidence.offers.length +
+      ' comparable offers · ' + evidence.keywords.filter(r => r.source === 'Reverse demand').length +
+      ' reverse-demand checks. ' +
       (evidence.tag_checks?.length ? 'Follow-up lookups · ' + evidence.tag_checks.length + '. ' : '') +
       (evidence.autocomplete_seed && !evidence.warnings.some(w => w.includes('Only eRank data was used')) ?
         'Scrapier · “' + evidence.autocomplete_seed + '” · ' + evidence.suggestions.length + ' suggestions. ' : '') +
@@ -1689,7 +1698,7 @@ const listing = (() => {
     progress('Reviewing the listing with Gemini…');
     const request = {...product, current: before, target: 'review', use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
-      !evidence.keywords.some(r => r.source === 'V5 supplement') && evidence.keywords.length < 60;
+      !evidence.keywords.some(r => ['V5 supplement','V6 supplement'].includes(r.source)) && evidence.keywords.length < 60;
     let result = await api('/generate', {...request, supplement: canExpand});
     if (result.needs_supplement) {
       progress('Fewer than 13 supported tag families. Finding additional searches from confirmed facts…');
@@ -1700,13 +1709,13 @@ const listing = (() => {
       if (alternatives.length) {
         progress('Checking ' + alternatives.length + ' additional phrases with eRank…');
         const rows = await api('/research', {tags:[], alternatives});
-        evidence.keywords.push(...rows.map(r => ({...r, source:'V5 supplement'})));
+        evidence.keywords.push(...rows.map(r => ({...r, source:'V6 supplement'})));
         change();
         render();
       }
       progress('Rechecking the expanded portfolio against confirmed facts…');
       result = await api('/generate', {...request, use_photos:false, supplement:false});
-      result.summary = ('V5 checked ' + alternatives.length + ' extra phrases. ' + result.summary).slice(0,2000);
+      result.summary = ('V6 checked ' + alternatives.length + ' extra phrases. ' + result.summary).slice(0,2000);
     }
     pendingReview = {before, pipeline: $('Pipeline').value, summary: result.summary, choices: result.choices,
       photo_count: result.photo_count, portfolio: result.portfolio};

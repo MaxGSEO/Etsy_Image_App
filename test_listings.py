@@ -707,6 +707,60 @@ class ListingsTest(unittest.TestCase):
         self.assertNotIn("room decor",allowed)
         self.assertEqual(len(listings.select_intents(choices,allowed)),13)
 
+    def test_v6_reverse_demand_and_comparable_products(self):
+        import research
+        items = [dict(keyword=t,avg_searches=v) for t,v in [
+            ("elephant lamp",9000),("elephant statuette",{"value":"43"}),("elephant gift","< 20"),
+            ("elephant figurine","Unknown"),("elephant decor","23")]]
+        result = research.reverse_demand("teak elephant figurine",items,[])
+        self.assertEqual(set(result),{"elephant statuette","elephant decor"})
+        self.assertTrue(research.offer_exclusion("framed ganesha display","Ganesha photo frame",[]))
+        self.assertTrue(research.offer_exclusion("tabletop gong","Gong or double bell stand",[]))
+        self.assertFalse(research.offer_exclusion("framed ganesha display","Ganesha shadow box",[]))
+
+    def test_v6_old_strong_set_shortlisted(self):
+        import asyncio, research
+        previous = research.Evidence(source="eRank")
+        sets = [[f"group {i} term {n}" for n in range(13)] for i in range(3)]
+        for i,group in enumerate(sets):
+            ev = dict(source="eRank",keywords=[dict(phrase=t,checked_on=research.today(),
+                searches="50" if not i else "Unknown") for t in group])
+            payload = dict(self.data,revision=i,fields=dict(self.fields,tags=group),evidence=ev)
+            self.assertEqual(self.client.put(self.path,json=payload).status_code,200)
+        fresh = research.Evidence(source="eRank")
+        asyncio.run(research.carry_history(None,fresh,previous,[],self.path.split("/")[-1]))
+        self.assertEqual(fresh.previous_sets,[sets[0],sets[2]])
+
+    def test_v6_retains_better_history_without_rewriting_model_votes(self):
+        import listings, research
+        terms = [f"object {n}" for n in range(14)]
+        rows = {t:research.Keyword(phrase=t,searches="99" if t==terms[-1] else "Unknown",
+                                  checked_on=research.today()) for t in terms}
+        choices = [listings.IntentChoice(phrase=t,family=t,fit="Seller",intent="Product",
+                        decision="Core",reason="Test") for t in terms]
+        ev = research.Evidence(source="eRank",keywords=list(rows.values()),previous_sets=[terms[1:]])
+        req = listings.WriteRequest(name="Object",current=self.fields,evidence=ev)
+        ai = Mock()
+        def choose(**kw):
+            answers={}
+            for task,q in kw["questions"].items():
+                opts=q["criteria"]
+                winner=next(k for k,v in opts.items() if set(json.loads(v))==set(terms[:13]))
+                answers[task]=SimpleNamespace(choice=winner, probabilities={k:float(k==winner) for k in opts})
+            return SimpleNamespace(answers=answers)
+        ai.decisions.create.side_effect=choose
+        proposal=SimpleNamespace(tags=terms[:13],choices=choices)
+        listings.review_portfolio(ai,req,[],proposal,rows,set(terms))
+        self.assertEqual(proposal.portfolio.winners["Overall"],"Original")
+        self.assertEqual(proposal.portfolio.selected,"Previous")
+        self.assertEqual(set(proposal.tags),set(terms[1:]))
+        req.locked_tags=[terms[0]]
+        proposal=SimpleNamespace(tags=terms[:13],choices=choices,portfolio=None)
+        listings.review_portfolio(ai,req,[],proposal,rows,set(terms))
+        self.assertIn(terms[0],proposal.tags)
+        if proposal.portfolio:
+            self.assertFalse(proposal.portfolio.baseline)
+
     def test_commercial_opportunity(self):
         import listings, research
         c = listings.IntentChoice(phrase="wood animal",intent="Product",family="Animal",
