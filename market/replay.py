@@ -106,7 +106,11 @@ def parse_recording(request, body):
             raise ValueError("Malformed recorded suggestions.")
         return {"suggestions": [row["query"] for row in entries]}
     if operation == DETAIL:
-        listing = data["listing"]
+        if "product" in data and isinstance(data["product"], dict):
+            from market.providers import normalize_product
+            listing = normalize_product(data["product"], DETAIL)
+        else:
+            listing = data["listing"]
         if not isinstance(listing, dict) or remote_id(listing.get("listing_id")) != remote_id(request.listing_id):
             raise ValueError("Recorded detail ID differs from the requested listing.")
         entries = [listing]

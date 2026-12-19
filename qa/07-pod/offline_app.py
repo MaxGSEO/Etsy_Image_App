@@ -30,7 +30,7 @@ socket.socket.connect_ex = loopback_only(socket.socket.connect_ex)
 socket.getaddrinfo = numeric_resolution
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 os.environ["POD_ENABLED"] = "1"
-for key in ("GEMINI_API_KEY", "SCRAPIER_API_KEY", "ERANK_ACCESS_TOKEN", "ERANK_VIA_CHATGPT",
+for key in ("APIFY_TOKEN", "GEMINI_API_KEY", "SCRAPIER_API_KEY", "ERANK_ACCESS_TOKEN", "ERANK_VIA_CHATGPT",
             "ETSY_KEYSTRING", "ETSY_SHARED_SECRET", "ETSY_DRAFT_WRITES"):
     os.environ[key] = ""
 

@@ -1,0 +1,306 @@
+{
+  "keyword": "gardening shirt",
+  "market": "US",
+  "apify_runs": [
+    {
+      "id": "NI2byDmpmGAhZV15y",
+      "status": "FAILED",
+      "finishedAt": "2026-12-19T19:43:19.105Z",
+      "usageTotalUsd": 5e-05
+    },
+    {
+      "id": "99gdNbFNQvQ678b0D",
+      "status": "SUCCEEDED",
+      "finishedAt": "2026-12-19T19:44:29.269Z",
+      "usageTotalUsd": 0.00755
+    },
+    {
+      "id": "l7RqGdT5RZui4nECe",
+      "status": "FAILED",
+      "finishedAt": "2026-12-19T19:46:31.332Z",
+      "usageTotalUsd": 0.0006
+    }
+  ],
+  "pairs": [
+    {
+      "listing_id": "4563480570",
+      "same_image_urls": true,
+      "apify": {
+        "shop": null,
+        "shop_id": "63513035",
+        "price": null,
+        "currency": "USD",
+        "original_price": null,
+        "reviews": {
+          "count": 0,
+          "average": null,
+          "shop_count": 16
+        },
+        "tags": 0,
+        "favorites": null,
+        "images": 14,
+        "variants": false,
+        "shop_age": "1 year",
+        "review_highlights": 0,
+        "ships_from": "US",
+        "delivery_days": [
+          4,
+          13
+        ],
+        "delivery_estimate": null,
+        "shipping_cost": null,
+        "shipping_currency": null
+      },
+      "scrapier": {
+        "shop": "CoffeeNChaosConcepts",
+        "shop_id": "63513035",
+        "price": "15.19",
+        "currency": "USD",
+        "original_price": "18.99",
+        "reviews": {
+          "count": 0,
+          "average": null,
+          "shop_count": 16
+        },
+        "tags": 13,
+        "favorites": 1,
+        "images": 14,
+        "variants": false,
+        "shop_age": null,
+        "review_highlights": 0,
+        "ships_from": "US",
+        "delivery_days": [
+          null,
+          null
+        ],
+        "delivery_estimate": "Dec 28\u2013Jan 1",
+        "shipping_cost": "3.99",
+        "shipping_currency": "USD"
+      }
+    },
+    {
+      "listing_id": "4482265356",
+      "same_image_urls": true,
+      "apify": {
+        "shop": null,
+        "shop_id": "62158178",
+        "price": null,
+        "currency": "USD",
+        "original_price": null,
+        "reviews": {
+          "count": 0,
+          "average": null,
+          "shop_count": 321
+        },
+        "tags": 0,
+        "favorites": null,
+        "images": 9,
+        "variants": false,
+        "shop_age": "1 year",
+        "review_highlights": 0,
+        "ships_from": "US",
+        "delivery_days": [
+          7,
+          18
+        ],
+        "delivery_estimate": null,
+        "shipping_cost": null,
+        "shipping_currency": null
+      },
+      "scrapier": {
+        "shop": "LillysstudioVN",
+        "shop_id": "62158178",
+        "price": "25.59",
+        "currency": "USD",
+        "original_price": "30.11",
+        "reviews": {
+          "count": 0,
+          "average": null,
+          "shop_count": 321
+        },
+        "tags": 8,
+        "favorites": 1,
+        "images": 9,
+        "variants": false,
+        "shop_age": null,
+        "review_highlights": 0,
+        "ships_from": "US",
+        "delivery_days": [
+          null,
+          null
+        ],
+        "delivery_estimate": "Dec 23\u201330",
+        "shipping_cost": "6.02",
+        "shipping_currency": "USD"
+      }
+    },
+    {
+      "listing_id": "1632130828",
+      "same_image_urls": true,
+      "apify": {
+        "shop": null,
+        "shop_id": "37467459",
+        "price": null,
+        "currency": "USD",
+        "original_price": null,
+        "reviews": {
+          "count": 11,
+          "average": null,
+          "shop_count": 3890
+        },
+        "tags": 0,
+        "favorites": null,
+        "images": 7,
+        "variants": false,
+        "shop_age": "4 years",
+        "review_highlights": 3,
+        "ships_from": "US",
+        "delivery_days": [
+          3,
+          12
+        ],
+        "delivery_estimate": null,
+        "shipping_cost": null,
+        "shipping_currency": null
+      },
+      "scrapier": {
+        "shop": "NecNecGifts",
+        "shop_id": "37467459",
+        "price": "18.0",
+        "currency": "USD",
+        "original_price": "18.0",
+        "reviews": {
+          "count": 11,
+          "average": "4.94",
+          "shop_count": 3890
+        },
+        "tags": 13,
+        "favorites": 41,
+        "images": 7,
+        "variants": false,
+        "shop_age": null,
+        "review_highlights": 0,
+        "ships_from": "US",
+        "delivery_days": [
+          null,
+          null
+        ],
+        "delivery_estimate": "Dec 22\u201331",
+        "shipping_cost": "5.99",
+        "shipping_currency": "USD"
+      }
+    },
+    {
+      "listing_id": "1821515508",
+      "same_image_urls": true,
+      "apify": {
+        "shop": null,
+        "shop_id": "56071438",
+        "price": null,
+        "currency": "USD",
+        "original_price": null,
+        "reviews": {
+          "count": 0,
+          "average": null,
+          "shop_count": 355
+        },
+        "tags": 0,
+        "favorites": null,
+        "images": 3,
+        "variants": false,
+        "shop_age": "2 years",
+        "review_highlights": 0,
+        "ships_from": "US",
+        "delivery_days": [
+          7,
+          19
+        ],
+        "delivery_estimate": null,
+        "shipping_cost": null,
+        "shipping_currency": null
+      },
+      "scrapier": {
+        "shop": "Caffeineskull",
+        "shop_id": "56071438",
+        "price": "16",
+        "currency": "USD",
+        "original_price": "16",
+        "reviews": {
+          "count": 0,
+          "average": null,
+          "shop_count": 355
+        },
+        "tags": 13,
+        "favorites": 1,
+        "images": 3,
+        "variants": false,
+        "shop_age": null,
+        "review_highlights": 0,
+        "ships_from": "US",
+        "delivery_days": [
+          null,
+          null
+        ],
+        "delivery_estimate": null,
+        "shipping_cost": null,
+        "shipping_currency": null
+      }
+    },
+    {
+      "listing_id": "1740863397",
+      "same_image_urls": true,
+      "apify": {
+        "shop": null,
+        "shop_id": "35055979",
+        "price": null,
+        "currency": "USD",
+        "original_price": null,
+        "reviews": {
+          "count": 49,
+          "average": null,
+          "shop_count": 18974
+        },
+        "tags": 0,
+        "favorites": null,
+        "images": 10,
+        "variants": false,
+        "shop_age": "4 years",
+        "review_highlights": 7,
+        "ships_from": "US",
+        "delivery_days": [
+          4,
+          9
+        ],
+        "delivery_estimate": null,
+        "shipping_cost": null,
+        "shipping_currency": null
+      },
+      "scrapier": {
+        "shop": "TrendyGiftShopUS",
+        "shop_id": "35055979",
+        "price": "9.89",
+        "currency": "USD",
+        "original_price": "17.98",
+        "reviews": {
+          "count": 49,
+          "average": "4.88",
+          "shop_count": 18974
+        },
+        "tags": 13,
+        "favorites": 244,
+        "images": 10,
+        "variants": false,
+        "shop_age": null,
+        "review_highlights": 0,
+        "ships_from": "US",
+        "delivery_days": [
+          null,
+          null
+        ],
+        "delivery_estimate": "Dec 23\u201329",
+        "shipping_cost": "5.99",
+        "shipping_currency": "USD"
+      }
+    }
+  ]
+}

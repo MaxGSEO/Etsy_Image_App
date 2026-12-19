@@ -469,7 +469,7 @@ class ChatGPTeRank:
 async def chatgpt_session():
     # Windows reload mode uses a selector loop without asyncio subprocess support.
     env = {k: v for k, v in os.environ.items() if k not in {
-        "SCRAPIER_API_KEY", "ERANK_TOKEN_SECRET", "SESSION_SECRET", "GEMINI_API_KEY", "APP_PASSWORD", "ERANK_ACCESS_TOKEN"}}
+        "APIFY_TOKEN", "SCRAPIER_API_KEY", "ERANK_TOKEN_SECRET", "SESSION_SECRET", "GEMINI_API_KEY", "APP_PASSWORD", "ERANK_ACCESS_TOKEN"}}
     process = subprocess.Popen([shutil.which("codex"), "app-server"], env=env, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -582,28 +582,48 @@ async def call(session, tool, **params):
 def metric(row, key):
     value = row.get(key)
     if isinstance(value, dict):
-        label = value.get("competition_label") or value.get("value")
+        label = value.get("competition_label")
+        if label is None:
+            label = value.get("value")
         if label is not None:
             return str(label) + (value.get("suffix") or "")
         value = value.get("error")
     return str(value) if value is not None else "Unknown"
 
 
+def quota_message(quota):
+    reset = quota.get("reset_at") or quota.get("resets_at")
+    message = "Daily eRank allowance reached."
+    if quota.get("used") is not None and quota.get("limit") is not None:
+        message += f" Used {quota['used']} of {quota['limit']}."
+    if reset:
+        message += f" Resets at {reset}."
+    return message
+
+
 async def keyword_rows(session, sources):
     terms = list(sources)[:BATCH_SIZE]
     result = await call(session, "get_bulk_keyword_stats", keywords=terms, country="usa")
-    stats = result["keywords"]
+    restriction = result.get("restriction") or {}
+    if not isinstance(restriction, dict):
+        restriction = {}
+    status = restriction.get("reason") or result.get("status")
+    stats = result.get("keywords")
+    if not stats and status in ("usage_limited", "plan_limited", "no_data"):
+        stats = {term: {"status": status} for term in terms}
     if isinstance(stats, list):
-        stats = {r["keyword"]: r for r in stats}
+        stats = {r["keyword"]: r for r in stats if isinstance(r, dict) and isinstance(r.get("keyword"), str)}
+    if not isinstance(stats, dict):
+        raise ValueError("Invalid eRank keyword response.")
     stats = {phrase_key(k): v for k, v in stats.items() if isinstance(v, dict)}
     rows = []
     for term in terms:
         row = stats.get(phrase_key(term), {})
         flags = str([row.get("status"), row.get("restriction"), row.get("restrictions"),
-                     result.get("status")]).lower()
+                     status if not row else None]).lower()
         note, checked = "", False
         if "usage_limited" in flags:
-            note = "Daily eRank allowance reached."
+            note = quota_message(restriction)
         elif "plan_limited" in flags:
             note = "Metrics unavailable on the current plan."
         elif row.get("error") or phrase_key(row.get("keyword") or term) != phrase_key(term):
@@ -703,6 +723,7 @@ async def keyword_quota(session):
     limits = await call(session, "get_account_limits")
     quota = limits.get("capabilities", {}).get("keyword_research", {}).get("limits", {}).get("searches_per_day", {})
     result = {k: quota.get(k) for k in ("remaining", "used", "limit", "resets_at", "unlimited", "is_exhausted")}
+    result["resets_at"] = result["resets_at"] or quota.get("reset_at")
     plan = (limits.get("plan") or {}).get("id")
     if plan in ("free", "basic", "pro", "expert"):
         result["plan"] = plan.title()
@@ -747,7 +768,7 @@ async def collect(session, req):
             return req.evidence.adaptive
     quota = await keyword_quota(session)
     if quota.get("is_exhausted"):
-        raise HTTPException(429, "Daily eRank searches exhausted. Check Connections for the reset time.")
+        raise HTTPException(429, quota_message(quota))
     if isinstance(req, AdaptiveSearch):
         if req.comparison:
             await reverse_offers(session, req, plan)
@@ -866,9 +887,12 @@ async def collect(session, req):
     terms = [t for t in sources if 0 < len(t) <= 40][:BATCH_SIZE]
     try:
         evidence.keywords = await keyword_rows(session, {t: sources[t] for t in terms})
+        if evidence.keywords[0].reason:
+            evidence.warnings.append(evidence.keywords[0].reason)
     except (ValueError, KeyError):
-        evidence.keywords = [Keyword(phrase=t, source=sources[t]) for t in terms]
-        evidence.warnings.append("Keyword metrics unavailable. Search volume remains unknown.")
+        reason = "eRank keyword response unavailable. Retry when the provider is available."
+        evidence.keywords = [Keyword(phrase=t, source=sources[t], reason=reason) for t in terms]
+        evidence.warnings.append(reason)
     for row in evidence.keywords:
         if row.source == "Reverse demand":
             row.intent = "Discovered from related searches with 20+ searches. Use the exact bulk check for selection."

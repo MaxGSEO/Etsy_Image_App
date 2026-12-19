@@ -64,6 +64,7 @@ function bind(formId, handler) {
     } finally {
       buttons.forEach(button => button.disabled = false);
       if (opened) updateAvailability();
+      if (formId === 'podSearch') updateSource();
     }
   });
 }
@@ -341,6 +342,7 @@ bind('prepare', async (data, button) => {
 
 let results;
 let erankEnabled = false;
+let providers = {};
 let loaded = false;
 const searchForm = get('podSearch');
 const saveForm = get('podSave');
@@ -384,8 +386,27 @@ function updateSource() {
   const demo = source === 'example';
   searchForm.querySelector('button').textContent = live ? 'Search eRank' : 'Search';
   searchForm.querySelector('button').disabled = live && !erankEnabled;
-  if (live || demo) searchForm.elements.market.value = 'US';
-  searchForm.elements.market.readOnly = live || demo;
+  const paid = source === 'apify' || source === 'scrapier';
+  get('podUrls').hidden = !paid;
+  searchForm.elements.urls.required = source === 'scrapier';
+  searchForm.elements.product_type.disabled = paid;
+  if (paid) searchForm.elements.product_type.value = 'All';
+  if (live || demo || paid) searchForm.elements.market.value = 'US';
+  searchForm.elements.market.readOnly = live || demo || paid;
+  if (paid) {
+    const count = split(searchForm.elements.urls.value, '\n').length;
+    const apify = source === 'apify';
+    const button = searchForm.querySelector('button');
+    button.disabled = !providers[source] || count > 5;
+    button.textContent = apify ? 'Check / run up to $' + (count ? '0.02' : '0.06')
+      : 'Check / run for ~' + count * 10 + ' credits';
+    const detail = apify ? 'Experimental keyword search can fail and incur a start fee. Leave URLs blank for search or add full URLs for details.'
+      : 'One detail request per URL. Estimated 10 credits per listing.';
+    get('sourceHint').textContent = providers[source] ?
+      detail + ' Repeating the same request today (UTC) checks the existing run.' :
+      'This provider needs a server-side connection. Choose another source or open saved research.';
+    return;
+  }
   if (live) {
     get('sourceHint').textContent = erankEnabled
       ? 'Uses your connected US eRank quota for keyword metrics and up to five listing details.'
@@ -399,12 +420,28 @@ function updateSource() {
 function analysis() {
   const rows = results.products.filter(row => chosen.has(row.remote_id));
   const shops = new Set(rows.map(row => row.offer.shop?.toLowerCase()).filter(Boolean));
+  const shopIds = new Set(rows.map(row => row.provider_fields?.shop_id).filter(Boolean));
   const panel = get('podAnalysis');
-  panel.replaceChildren(element('p', rows.length + ' products across ' + shops.size + ' shops'));
+  panel.replaceChildren(element('p', rows.length + ' products across ' + Math.max(shops.size, shopIds.size) + ' identified shops'));
   saveForm.querySelector('button').disabled = !rows.length;
   if (!rows.length) {
     panel.append(element('p', 'Select relevant products to compare their wording and save a test.', 'meta'));
     return;
+  }
+  if (results.query.source !== 'example' && results.query.market === 'US' && rows.length <= 5) {
+    for (const name of ['scrapier', 'apify']) {
+      if (!providers[name]) continue;
+      const urls = rows.map(row => name === 'scrapier'
+        ? 'https://www.etsy.com/listing/' + row.remote_id : row.offer.url);
+      if (name === 'apify' && !urls.every(url => /\/listing\/\d+\/[\w-]+\/?$/.test(url))) continue;
+      panel.append(action(name === 'apify' ? 'Prepare Apify details' : 'Prepare Scrapier details', () => {
+        searchForm.elements.source.value = name;
+        searchForm.elements.keyword.value = results.query.keyword;
+        searchForm.elements.urls.value = urls.join('\n');
+        updateSource();
+        searchForm.elements.urls.focus();
+      }));
+    }
   }
   const groups = new Map();
   for (const row of rows) {
@@ -494,7 +531,8 @@ function productCard(row) {
     else chosen.delete(row.remote_id);
     analysis();
   };
-  label.append(check, document.createTextNode(offer.shop || 'Shop unavailable'));
+  const shopId = row.provider_fields?.shop_id;
+  label.append(check, document.createTextNode(offer.shop || (shopId ? 'Etsy shop #' + shopId : 'Shop unavailable')));
   const amount = typeof offer.price === 'object' ? offer.price?.amount : offer.price;
   const price = amount == null ? 'Price unavailable' : [amount, offer.currency].filter(Boolean).join(' ');
   const count = row.reviews?.count ?? row.reviews?.review_count;
@@ -525,7 +563,17 @@ function productCard(row) {
   if (row.excluded) card.append(element('p', 'Excluded / ' + (offer.reason || 'Digital file')));
   else card.append(artworkTools(row));
   const sources = element('details', '');
-  sources.append(element('summary', 'Evidence'), element('p', row.sources.join(', '), 'meta'));
+  sources.append(element('summary', 'Evidence'), element('p', [row.provider, ...row.sources].filter(Boolean).join(', '), 'meta'));
+  const fields = row.provider_fields || {};
+  for (const [name, value] of Object.entries({'Listing rating': row.reviews?.average,
+    'Shop reviews': row.reviews?.shop_count, Favorites: fields.favorites, 'Original price': fields.original_price,
+    'Shop age': fields.shop_age, 'Review highlights': fields.review_highlights?.join(', ') || null,
+    'Shipping': fields.shipping_cost == null ? null : [fields.shipping_cost, fields.shipping_currency].join(' '),
+    'Estimated delivery': fields.delivery_estimate, 'Ships from': fields.country_shipping_from, 'Delivery minimum (days)': fields.delivery_days_min,
+    'Delivery maximum (days)': fields.delivery_days_max})) {
+    if (value != null) sources.append(element('p', name + ' / ' + value));
+  }
+  if (fields.description) sources.append(element('p', fields.description, 'meta'));
   card.append(sources);
   return card;
 }
@@ -537,7 +585,9 @@ function renderResults(data) {
   if (!data.products.length) info.append(element('p', 'Try fewer words, another product type or a different research source.'));
   for (const item of data.metrics) {
     info.append(element('p', [item.source, item.observed_date, 'Searches ' + (item.raw_searches ?? 'Unknown'),
-      'Clicks ' + (item.raw_clicks ?? 'Unknown'), 'Competition ' + (item.raw_competition ?? 'Unknown')].filter(Boolean).join(' / ')));
+      'Clicks ' + (item.raw_clicks ?? 'Unknown'), 'CTR ' + (item.raw_ctr ?? 'Unknown'),
+      'Competition ' + (item.raw_competition ?? 'Unknown'),
+      ...(data.warnings.includes(item.metric_note) ? [] : [item.metric_note])].filter(Boolean).join(' / ')));
   }
   for (const warning of data.warnings) info.append(element('p', warning, 'meta'));
   get('searchResult').hidden = false;
@@ -553,6 +603,7 @@ function opportunityCard(item) {
   const actions = element('div', '', 'actions');
   actions.append(action('Review sample', async () => {
     const data = await request('/explore/' + item.search_id);
+    searchForm.elements.urls.value = '';
     for (const [key, value] of Object.entries(item.query)) searchForm.elements[key].value = value;
     updateSource();
     chosen.clear();
@@ -578,6 +629,7 @@ function opportunityCard(item) {
 
 async function refreshSaved() {
   const data = await request('/opportunities');
+  providers = data;
   erankEnabled = data.erank;
   updateSource();
   get('podSaved').replaceChildren(...data.items.map(opportunityCard));
@@ -587,6 +639,7 @@ async function refreshSaved() {
 get('ideate').elements.theme.onchange = () => {
   get('ideate').elements.source_opportunity.value = '';
 };
+searchForm.elements.urls.oninput = updateSource;
 searchForm.elements.source.onchange = updateSource;
 get('tryGarden').onclick = () => {
   searchForm.reset();
@@ -597,13 +650,22 @@ get('tryGarden').onclick = () => {
 };
 bind('podSearch', async data => {
   notice('Searching...');
-  get('searchResult').hidden = true;
-  const response = await request('/explore', 'POST', data);
+  const urls = split(data.urls, '\n');
+  delete data.urls;
+  let response;
+  if (data.source === 'apify' || data.source === 'scrapier') {
+    const limit = data.source === 'apify' ? {max_usd: urls.length ? '0.02' : '0.06'}
+      : {max_credits: urls.length * 10};
+    response = await request('/provider-search', 'POST',
+      {provider: data.source, keyword: data.keyword, urls, ...limit});
+  } else {
+    response = await request('/explore', 'POST', data);
+  }
   chosen.clear();
   saveForm.reset();
-  saveForm.elements.theme.value = data.keyword;
+  saveForm.elements.theme.value = response.query.keyword;
   renderResults(response);
-  return 'Search complete.';
+  return response.products.length ? 'Search complete.' : 'No products retrieved. See search details.';
 });
 bind('podSave', async data => {
   await request('/opportunities', 'POST', {...data, listings: [...chosen], search_id: results.search_id});

@@ -61,6 +61,106 @@ class PodTest(unittest.TestCase):
             for table in ("pod_searches", "pod_opportunities", "pod_curation", "pod_handoffs", "pod_artwork", "pod_decisions", "pod_concepts", "pod_scans"):
                 conn.execute(f"DELETE FROM {table}")
 
+    def test_provider_search_resume_and_save(self):
+        import httpx
+        from market.acquisition import Plan, apify_input
+        url = "https://www.etsy.com/listing/123/garden-shirt"
+        body = dict(provider="apify", keyword="gardening shirt", urls=[url], max_usd="0.02")
+        self.assertEqual(apify_input(Plan(**dict(body, urls=[], max_usd="0.06")))[1],
+                         {"query": "gardening shirt", "maxItems": 5})
+        endpoint = BASE + "/provider-search"
+        for changes in (dict(urls=[url, url]), dict(urls=[url + "?a=1"]), dict(max_usd=None)):
+            self.assertEqual(self.client.post(endpoint, json=dict(body, **changes)).status_code, 422)
+        calls = []
+        responses = iter([{"data": {"id": "run"}}, {"data": {"status": "RUNNING"}},
+                          {"data": {"status": "SUCCEEDED", "defaultDatasetId": "data", "usageTotalUsd": 0.002,
+                                    "finishedAt": "2026-12-19T19:44:29Z"}},
+                          [{"product_id": "123", "product_url": url, "title": "Garden shirt",
+                            "shop_name": "asset.css", "shop_id": "82", "reviews": "0", "price": "", "shop_reviews": "31"},
+                           {"product_id": "124"}]])
+
+        def send(request):
+            calls.append(request)
+            return httpx.Response(200, json=next(responses))
+
+        client = httpx.Client
+        with patch.dict(os.environ, APIFY_TOKEN="fake"), patch("market.acquisition.httpx.Client",
+                side_effect=lambda **kw: client(transport=httpx.MockTransport(send), **kw)):
+            self.assertEqual(self.client.post(endpoint, json=body).status_code, 409)
+            result = self.value(self.client.post(endpoint, json=body))
+            self.assertEqual(self.value(self.client.post(endpoint, json=body)), result)
+        self.assertEqual([req.method for req in calls], ["POST", "GET", "GET", "GET"])
+        self.assertEqual(json.loads(calls[0].content), {"directs": [url]})
+        self.assertEqual(calls[0].url.params["maxTotalChargeUsd"], "0.02")
+        row, = result["products"]
+        self.assertIsNone(row["offer"]["shop"])
+        self.assertIsNone(row["offer"]["price"])
+        self.assertEqual(row["reviews"]["count"], 0)
+        opportunity = self.value(self.client.post(BASE + "/opportunities", json=dict(
+            search_id=result["search_id"], listings=["123"], buyer_group="Gardeners",
+            theme="Gardening", test="Compare selected designs")))
+        self.assertEqual(opportunity["shops"], 1)
+
+    def test_scrapier_response_and_no_retry(self):
+        import httpx
+        client = httpx.Client
+        calls = []
+
+        def send(request):
+            calls.append(request)
+            if len(calls) > 1:
+                return httpx.Response(429)
+            return httpx.Response(200, json={"data": {"product": dict(
+                listing_id="125", title="Garden Shirt", seller="GardenShop",
+                price=dict(current=15, original=19, currency="USD"), reviews_count=0, favorites=0)}})
+
+        body = dict(provider="scrapier", keyword="garden", max_credits=20,
+                    urls=[f"https://www.etsy.com/listing/{i}" for i in (125, 126)])
+        with patch.dict(os.environ, SCRAPIER_API_KEY="fake"), patch("market.acquisition.httpx.Client",
+                side_effect=lambda **kw: client(transport=httpx.MockTransport(send), **kw)):
+            result = self.value(self.client.post(BASE + "/provider-search", json=body))
+            self.assertEqual(self.value(self.client.post(BASE + "/provider-search", json=body)), result)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("partial", result["warnings"][0])
+        saved = self.value(self.client.post(BASE + "/explore", json={"keyword": "garden"}))
+        self.assertTrue(any(p["remote_id"] == "125" for p in saved["products"]))
+        self.assertEqual(result["products"][0]["provider_fields"]["favorites"], 0)
+
+    def test_quota_and_partial_erank(self):
+        import asyncio
+        import research
+        from market.snapshot import term_row
+        restriction = dict(reason="usage_limited", limit=200, used=200, reset_at="2026-12-20T00:00:00-05:00")
+
+        def rows(response):
+            with patch.object(research, "call", return_value=response):
+                return asyncio.run(research.keyword_rows(None, {"garden": "seed", "tee": "tag"}))
+
+        limited = rows(dict(restriction=restriction))[0]
+        self.assertFalse(limited.checked_on)
+        self.assertIn("200 of 200", term_row(limited, "run")["metric_note"])
+        self.assertIn(restriction["reset_at"], limited.reason)
+        first, second = rows(dict(restriction=restriction, keywords={"garden": {
+            "avg_clicks": {"value": 0}, "ctr": {"value": 0, "suffix": "%"}}}))
+        self.assertEqual((first.clicks, first.ctr, first.reason), ("0", "0%", ""))
+        self.assertIn("allowance", second.reason)
+        self.assertTrue(rows(dict(status="no_data"))[0].checked_on)
+        self.assertFalse(rows(dict(status="plan_limited"))[0].checked_on)
+        with self.assertRaises(ValueError):
+            rows({})
+
+    def test_meta_ad_is_research_only(self):
+        from market.ads import AdObservation
+        data = dict(source="meta_ads_library", source_run_id="offline", ad_id="12", page_id="42",
+                    advertiser="Example", market="US", query="gardening shirt",
+                    library_url="https://www.facebook.com/ads/library/?id=12",
+                    captured_at="2026-12-19T10:00:00Z", opportunity_id="opp-" + "a" * 32)
+        self.assertEqual(AdObservation(**data).status, "unknown")
+        for change in (dict(ad_id="13"), dict(research_media_ids=["production:12"]),
+                       dict(sales=5), dict(captured_at="2026-12-19T10:00:00")):
+            with self.assertRaises(ValueError):
+                AdObservation(**dict(data, **change))
+
     def replay(self, name):
         return json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
 

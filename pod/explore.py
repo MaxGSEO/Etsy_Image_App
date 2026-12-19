@@ -19,7 +19,7 @@ from . import library
 class Search(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     keyword: str = Field(min_length=1, max_length=40, pattern=r"\w")
-    source: Literal["saved", "erank", "example"] = "saved"
+    source: Literal["saved", "erank", "example", "apify", "scrapier"] = "saved"
     market: str = Field(default="US", pattern="^[A-Z]{2}$")
     product_type: Literal["All", "T-shirt", "Hoodie", "Mug", "Tote", "Sticker", "Poster"] = "All"
 
@@ -117,7 +117,7 @@ def search(query, sources, warnings):
         for term in snapshot["terms"]:
             if isinstance(term.get("phrase"), str) and library.normalize(term.get("phrase")) == library.normalize(query.keyword):
                 metrics.append({key: term.get(key) for key in
-                                ("source", "observed_date", "raw_searches", "raw_clicks", "raw_competition")})
+                                ("source", "observed_date", "raw_searches", "raw_clicks", "raw_competition", "raw_ctr", "metric_note")})
         for offer in snapshot["offers"]:
             key = offer["remote_id"]
             title = offer.get("title") or ""
@@ -138,7 +138,9 @@ def search(query, sources, warnings):
             if "offer" in record and date <= record["date"]:
                 continue
             record.update(offer=library.preview(offer), date=date, product_type=kind, tags=tags,
-                          signals=signals(title, tags, annotations), primary_source=snapshot["snapshot_id"],
+                          signals=signals(title, tags, annotations),
+                          provider_fields=offer.get("provider_fields", {}),
+                          provider=snapshot["source_runs"][0].get("source"), primary_source=snapshot["snapshot_id"],
                           reviews=offer.get("review_evidence", offer.get("reviews")),
                           image=preview_url(snapshot, offer), locale=snapshot["locale"],
                           excluded=library.inclusion(offer) in ("exclude", "excluded") or
@@ -146,6 +148,7 @@ def search(query, sources, warnings):
     rows = sorted(matches.values(), key=lambda item: item["date"], reverse=True)
     if len(rows) > 100:
         warnings.append("Showing the 100 most recent matches. Refine the keyword to narrow the sample.")
+    metrics.sort(key=lambda item: item["observed_date"] or "", reverse=True)
     result = dict(query=query.model_dump(), products=rows[:100], metrics=metrics[:10],
                   warnings=list(dict.fromkeys(warnings)))
     key = "search-" + hashlib.sha256(library.canonical(result).encode()).hexdigest()[:32]
@@ -207,10 +210,13 @@ def select(selection):
                             remaining_budget={"offers": 30-len(rows)}, run_state="complete",
                             occurrences=list({library.canonical(item): item for item in observations}.values()))
         library.insert_scan(conn, scan)
+        shop_ids = {item.get("provider_fields", {}).get("shop_id") for item in rows}
+        shop_ids.discard(None)
+        shop_names = {library.normalize(row["shop"]) for row in offers if row["shop"]}
         opportunity = dict(selection.model_dump(), opportunity_id=key, created_at=now, decision="selected",
                            method_version="seller-cohort-v1", query=query, metrics=result["metrics"],
                            snapshot_ids=sorted({source for item in rows for source in item["sources"]}),
-                           products=len(rows), shops=len({library.normalize(row["shop"]) for row in offers if row["shop"]}),
+                           products=len(rows), shops=max(len(shop_ids), len(shop_names)),
                            sensitivity="Counts describe selected listings. Search demand is keyword-level evidence.")
         conn.execute("INSERT INTO pod_opportunities VALUES (?,?)", (key, library.canonical(opportunity)))
         return opportunity

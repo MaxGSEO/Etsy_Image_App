@@ -597,6 +597,8 @@
               <select name="source">
                 <option value="saved">Saved Studio research</option>
                 <option value="erank">New eRank search</option>
+                <option value="apify">Apify</option>
+                <option value="scrapier">Scrapier details</option>
                 <option value="example">Gardening example</option>
               </select>
             </label>
@@ -606,6 +608,9 @@
                 <option>Mug</option><option>Tote</option><option>Sticker</option><option>Poster</option></select>
             </label>
             <button>Search</button>
+            <label id="podUrls" class="wide" hidden>Etsy listing URLs, one per line (up to five). Apify requires title slugs.
+              <textarea name="urls" placeholder="https://www.etsy.com/listing/123456789/example-title"></textarea>
+            </label>
           </form>
           <p id="sourceHint" class="meta"></p>
           <div id="startSearch">
@@ -1182,7 +1187,7 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="/static/listing.js?v=keywords-8"></script>
-  <script src="/static/pod.js?v=2"></script>
+  <script src="/static/pod.js?v=3"></script>
   <script src="/static/app.js?v=pod-2"></script>
 </body>
 </html>

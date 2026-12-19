@@ -1,5 +1,6 @@
 """Mount inside Studio to inherit its password and same-origin checks."""
 
+import os
 import hashlib
 import json
 from contextlib import closing
@@ -14,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 import db
 import research
+from market.acquisition import Plan, acquire
 from market.snapshot import capture_snapshot
 from market.storage import SnapshotStore
 from . import concepts, explore, library, ocr, production
@@ -123,6 +125,8 @@ def handoff(concept_id: UUID, version: int, payload: production.Production):
 @api.post("/explore")
 async def explore_keyword(payload: explore.Search, request: Request):
     warnings = []
+    if payload.source in ("apify", "scrapier"):
+        raise HTTPException(422, "Confirm the provider limit before requesting a new search.")
     if payload.source == "erank":
         if payload.market != "US":
             raise HTTPException(422, "Studio eRank search currently covers the US.")
@@ -142,6 +146,20 @@ async def explore_keyword(payload: explore.Search, request: Request):
     return await run_in_threadpool(explore.search, payload, sources, warnings)
 
 
+@api.post("/provider-search")
+def provider_search(plan: Plan):
+    snapshot = acquire(plan)
+    run = snapshot["source_runs"][0]
+    query = explore.Search(keyword=snapshot["seed"], source=plan.provider)
+    warnings = [f"{run['source']} / {run['status']} / {run['run_id']}", *snapshot["limitations"]]
+    cost = snapshot["cost"]
+    if cost.get("usd") is not None:
+        warnings.append(f"Reported usage USD {cost['usd']:.5f}")
+    elif cost.get("estimated_credits") is not None:
+        warnings.append(f"Estimated credits used {cost['estimated_credits']}")
+    return explore.search(query, [(snapshot, [])], warnings)
+
+
 @api.get("/explore/{search_id}")
 def reopen_search(search_id: library.Identifier):
     with closing(db.get_conn()) as conn:
@@ -152,6 +170,7 @@ def reopen_search(search_id: library.Identifier):
 def opportunities():
     with closing(db.get_conn()) as conn:
         return {"erank": research.status()["erank"],
+                "apify": bool(os.getenv("APIFY_TOKEN")), "scrapier": research.status()["scrapier"],
                 "items": [json.loads(row["body"]) for row in conn.execute(
                     "SELECT body FROM pod_opportunities ORDER BY rowid DESC")]}
 

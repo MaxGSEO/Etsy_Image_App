@@ -88,6 +88,15 @@ try {
   await until(() => evaluate("document.querySelector('#podLabLink')?.hidden === false"));
   await evaluate("document.querySelector('#podLabLink').click()");
   await until(() => evaluate("document.querySelector('#sourceHint').textContent.length"));
+  for (const source of ['apify', 'scrapier']) {
+    assert.equal(await evaluate(`(() => {
+      const form = document.querySelector('#podSearch');
+      form.elements.source.value = '${source}';
+      form.elements.source.dispatchEvent(new Event('change'));
+      return !document.querySelector('#podUrls').hidden && form.querySelector('button').disabled &&
+        form.elements.urls.required === ('${source}' === 'scrapier');
+    })()`), true);
+  }
   await evaluate("document.querySelector('#tryGarden').click()");
   await until(() => evaluate("document.querySelectorAll('#podProducts article').length === 4"));
   assert.equal(await evaluate("document.querySelectorAll('#podProducts input[type=checkbox]:disabled').length"), 1);

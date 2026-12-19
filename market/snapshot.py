@@ -52,7 +52,7 @@ def term_row(keyword, run_id):
         "phrase": keyword.phrase, "key": phrase_key(keyword.phrase), "source": "eRank",
         "source_label": keyword.source, "source_run_id": run_id, "intent": keyword.intent,
         "observed_date": keyword.checked_on or None,
-        "measurement_basis": "Saved eRank estimates",
+        "measurement_basis": "Saved eRank estimates", "metric_note": keyword.reason or None,
         "missing_reason": {},
     }
     if not keyword.checked_on:
