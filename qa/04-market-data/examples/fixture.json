@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "snapshot_id": "fixture-empty-001",
+  "market": "US",
+  "locale": "en-US",
+  "captured_at": "2026-12-19T00:00:00Z",
+  "seed": "teak elephant figurine",
+  "source_runs": [
+    {
+      "source": "synthetic",
+      "status": "partial",
+      "upstream_pages": 0,
+      "run_id": "source-1",
+      "query": "teak elephant figurine",
+      "locale": "en-US",
+      "fetched_at": "2026-12-19T00:00:00Z",
+      "retained_pages": 0
+    }
+  ],
+  "terms": [
+    {
+      "phrase": "teak elephant figurine",
+      "key": "teak elephant figurine",
+      "source": "synthetic",
+      "intent": "Product",
+      "observed_date": "2026-12-19",
+      "searches": null,
+      "raw_searches": "Unknown",
+      "competition": null,
+      "clicks": null,
+      "ctr": null,
+      "measurement_basis": "fixture",
+      "missing_reason": "unavailable",
+      "source_run_id": "source-1"
+    }
+  ],
+  "offers": [],
+  "media": [],
+  "limitations": [
+    "Synthetic example only. No demand or sales inference."
+  ],
+  "cost": {
+    "credits": 0,
+    "usd": "0.00"
+  },
+  "queries": [
+    {
+      "query_id": "q1",
+      "phrase": "teak elephant figurine",
+      "key": "teak elephant figurine"
+    }
+  ]
+}
