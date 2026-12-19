@@ -1,0 +1,87 @@
+{
+  "elapsed_ms": 24991,
+  "cases": [
+    {
+      "label": "Thai, SKU and status search, 107 stock products and persisted receipts",
+      "elapsed_ms": 1529,
+      "outcome": "passed"
+    },
+    {
+      "label": "Elephant reference, rehearsal links, saved checks, cover order and ZIP",
+      "elapsed_ms": 2701,
+      "outcome": "passed"
+    },
+    {
+      "label": "Thai Ganesha, UUID and photo references survive rename and restore",
+      "elapsed_ms": 1235,
+      "outcome": "passed"
+    },
+    {
+      "label": "Bell stand and striker are separate facts and prayer claims stay absent",
+      "elapsed_ms": 803,
+      "outcome": "passed"
+    },
+    {
+      "label": "Unknown gong contents block rehearsal until the seller confirms what ships",
+      "elapsed_ms": 1545,
+      "outcome": "passed"
+    },
+    {
+      "label": "Empty frame clears approval and preserves original assembled copy in history",
+      "elapsed_ms": 1737,
+      "outcome": "passed"
+    },
+    {
+      "label": "Gallery collision, missing and mixed SKUs require a choice and preserve the active draft",
+      "elapsed_ms": 4329,
+      "outcome": "passed"
+    },
+    {
+      "label": "Two tabs compare stale changes, safely copy, then reload the winner",
+      "elapsed_ms": 5481,
+      "outcome": "passed"
+    },
+    {
+      "label": "Zero quantity, duplicate tags, save connection loss, archive and restore",
+      "elapsed_ms": 2109,
+      "outcome": "passed"
+    },
+    {
+      "label": "Rejected and deleted buyer photos can be located and removed",
+      "elapsed_ms": 1209,
+      "outcome": "passed"
+    },
+    {
+      "label": "390px layout keeps Save in reach when scrolling and supports keyboard save",
+      "elapsed_ms": 1727,
+      "outcome": "passed"
+    }
+  ],
+  "page_errors": [],
+  "browser_download_failure": "canceled",
+  "blocked_external_origins": [
+    "https://fonts.googleapis.com"
+  ],
+  "origins": {
+    "elephant": {
+      "Railway elephant 2026-12-19\\revision3.json": "7f082748149164dafe38b34584070e581a538c5e0b187566e03402256ab69499",
+      "Daow builder QA\\railway\\rehearsal.zip": "0f5aab9f6cf6622873bd744a9ffe3d13180e87a33157757cf6109372dd0abd61"
+    },
+    "ganesha": {
+      "Listing benchmark 2026-12-19 V5\\ganesha\\B saved.json": "99402e5c38534e5d0eedbcdb602bab1b25bf39373918b5ace9eb2e5861a34d99",
+      "Railway four categories QA\\ganesha\\TEST-V5-GANESHA-SIMULATION.zip": "618804bd1e0a01f619da576c42bb54414078cdf28de4386313cbdfac960071e3"
+    },
+    "bell": {
+      "Listing benchmark 2026-12-19 V5\\bell\\1 before.json": "0932ef32eca3f2e6810561546bd0049a47641bd2cf1723a77b1c2dcdf6f30c62",
+      "Railway four categories QA\\bell\\TEST-V5-BELL-SIMULATION.zip": "0fc911da511926648d22c2de2fa9f3060998fea91f9ec97c6621bfcb6f4b4d3e"
+    },
+    "gong": {
+      "Listing benchmark 2026-12-19 V5\\gong\\B saved.json": "871ca7b6a976ae2dcdd41e622932d6fc59381eaeb15973cad01cb2f0e654d752",
+      "Railway four categories QA\\gong\\TEST-V5-GONG-SIMULATION.zip": "4d33ed81caabfaa3ae282c66a29ef22a5641ae98fe698603c69ba5b0ea6dce82"
+    },
+    "frame": {
+      "Listing benchmark 2026-12-19 V5\\frame\\B saved.json": "96ba047091ab895dab7283933d10dbca8f96e95e3fdae15b444dfe1fecaf6fde",
+      "Railway four categories QA\\frame\\TEST-V5-FRAME-SIMULATION.zip": "f7725712b6586df649988a3e95be918b22483646a6fceaef1311c3b1491ec711"
+    }
+  }
+}
