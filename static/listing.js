@@ -441,7 +441,7 @@ const listing = (() => {
     const list = [...choices].sort((a,b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
     const scored = list.filter(c => c.opportunity != null && selected.has(key(c.phrase))).length;
     return '<details class="ls-alternatives"><summary>Commercial opportunity · ' + scored + '/' + tags.length +
-      ' selected tags scored</summary><p>' + (['V8','V9','V10','V11'].includes(version) ?
+      ' selected tags scored</summary><p>' + (['V8','V9','V10','V11','V12'].includes(version) ?
         escapeHtml(version) + ' · Up to 40 points for fit, 10 for searches, 22 for clicks, 18 for CTR and 10 for lower competition. Low or unknown clicks reduce the CTR weight. Generic queries and repeated concepts lose portfolio points. ' :
         'Earlier scoring · Up to 40 points for relevance, 20 for searches, 15 for clicks, 10 for CTR and 15 for lower competition. ') +
       'Missing signals earn no points. &lt; 20 is a low evidence tier. ' +
@@ -451,7 +451,7 @@ const listing = (() => {
         const excluded = c.decision === 'Skip' || ['Reject','Uncertain','Legacy'].includes(c.fit);
         const label = excluded ? 'Excluded' : c.opportunity == null ? 'No score' : c.opportunity + '/100';
         return '<li><strong>' + escapeHtml(c.phrase) + '</strong> · ' + escapeHtml(String(label)) +
-          (selected.has(key(c.phrase)) ? ' · Used' : '') + '<p>' + escapeHtml(c.fit) +
+          (selected.has(key(c.phrase)) ? ' · Used' : '') + '<p>' + escapeHtml(({Use:'Buyer context', Seller:'Confirmed product fact', Photo:'Visible feature'})[c.fit] || c.fit) +
           ' · Searches ' + escapeHtml(row?.searches || 'Unknown') + ' · Clicks ' + escapeHtml(row?.clicks || 'Unknown') +
           ' · CTR ' + escapeHtml(row?.ctr || 'Unknown') + ' · Competition ' + escapeHtml(row?.competition || 'Unknown') +
           '</p></li>';
@@ -481,7 +481,13 @@ const listing = (() => {
     const original = sets.Original;
     const option = portfolio.optimized || [];
     const orderEntries = Object.entries(portfolio.order_sets || {});
-    const stability = portfolio.scoring_version === 'V11' ?
+    const checks = Object.entries(portfolio.second_checks || {});
+    const fitAudit = portfolio.scoring_version === 'V12' ?
+      '<p>Reused ' + Number(portfolio.reused_fit || 0) + ' product assessments. Independent checks on ' +
+      checks.length + ' previously selected high-click phrases.</p>' +
+      (checks.length ? '<ul>' + checks.map(([t, result]) => '<li>' + escapeHtml(t) + ' · ' +
+        escapeHtml(result) + ((portfolio.selected === 'Optimizer' ? option : sets[portfolio.selected] || []).includes(t) ? ' · Selected' : ' · Not selected') + '</li>').join('') + '</ul>' : '') : '';
+    const stability = ['V11','V12'].includes(portfolio.scoring_version) ?
       '<details><summary>Three-order consensus · ' +
       option.filter(t => new Set(portfolio.order_labels?.[t] || []).size === 1).length +
       ' of ' + option.length + ' unanimous</summary><p>Stability contributes ' +
@@ -492,7 +498,7 @@ const listing = (() => {
         Number(portfolio.order_values[name]).toFixed(1) + ' pts<br>' + escapeHtml(tags.join(', ')) + '</p>').join('') +
       '<ul>' + option.map(t => '<li>' + escapeHtml(t) + ' · ' +
         escapeHtml((portfolio.order_labels?.[t] || []).join(' / ')) + '</li>').join('') + '</ul></details>' : '';
-    const comparison = option.length ? '<p>' + (portfolio.recovered ? 'Recovered using verified history. ' : '') +
+    const comparison = option.length ? fitAudit + '<p>' + (portfolio.recovered ? 'Recovered using verified history. ' : '') +
       (winners.Overall ? 'Decision 2 · ' + escapeHtml(winners.Overall) + ' (' +
       portfolio.values[winners.Overall].toFixed(1) + ' pts). ' : 'Only one distinct proposal. ') +
       'Highest score on the same sets · ' + Math.max(...Object.values(portfolio.values)).toFixed(1) +
@@ -1723,9 +1729,9 @@ const listing = (() => {
       }
     }
     progress('Reviewing the listing with Gemini…');
-    const request = {...product, current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
+    const request = {...product, review_id:id || (initialSaveId ||= crypto.randomUUID()), current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
-      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement','V10 supplement','V11 supplement'].includes(r.source)) && evidence.keywords.length < 60;
+      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement','V10 supplement','V11 supplement','V12 supplement'].includes(r.source)) && evidence.keywords.length < 60;
     let result = await api('/generate', {...request, supplement: canExpand});
     if (result.needs_supplement) {
       progress('Fewer than 13 supported tag families. Finding additional searches from confirmed facts…');
@@ -1736,7 +1742,7 @@ const listing = (() => {
       if (alternatives.length) {
         progress('Checking ' + alternatives.length + ' additional phrases with eRank…');
         const rows = await api('/research', {tags:[], alternatives});
-        evidence.keywords.push(...rows.map(r => ({...r, source:'V11 supplement'})));
+        evidence.keywords.push(...rows.map(r => ({...r, source:'V12 supplement'})));
         change();
         render();
       }

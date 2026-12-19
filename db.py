@@ -110,6 +110,10 @@ def init_db() -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_images_review ON images(flagged, review_status, rating)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_images_product ON images(product_id)")
         conn.executescript("""
+            CREATE TABLE IF NOT EXISTS listing_keyword_fit (
+                product_id TEXT NOT NULL, context TEXT NOT NULL, phrase TEXT NOT NULL,
+                assessment TEXT NOT NULL, PRIMARY KEY(product_id, phrase)
+            );
             CREATE TABLE IF NOT EXISTS listing_versions (
                 id TEXT NOT NULL, revision INTEGER NOT NULL, name TEXT NOT NULL,
                 body TEXT NOT NULL, saved_at TEXT NOT NULL,

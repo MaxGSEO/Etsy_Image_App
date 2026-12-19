@@ -758,6 +758,71 @@ class ListingsTest(unittest.TestCase):
         asyncio.run(research.carry_history(None,fresh,previous,[],self.path.split("/")[-1]))
         self.assertEqual(fresh.previous_sets,[sets[0],sets[2]])
 
+    def test_v12_assessment_scope_and_fresh_metrics(self):
+        import listings as l, research as r, uuid
+        req=l.WriteRequest(name="Bowl",facts="ชาม",current=self.fields,use_photos=True,
+                           photo_ids=["a.png"],review_id=uuid.uuid4())
+        photos=[{"data":"one"}]
+        key=l.fit_context(req,photos)
+        c=l.IntentChoice(phrase="bowl gift",intent="Recipient",fit="Use",family="gift",
+                         reason="Plausible",decision="Detail",opportunity=50)
+        l.save_fit(req.review_id,key,[c])
+        cached=l.load_fit(req.review_id,key,{"bowl gift"})["bowl gift"]
+        self.assertEqual(cached.fit,"Use")
+        self.assertIsNone(cached.decision)
+        self.assertIsNone(cached.opportunity)
+        self.assertFalse(l.load_fit(uuid.uuid4(),key,{"bowl gift"}))
+        self.assertFalse(l.load_fit(req.review_id,key,{"other gift"}))
+        self.assertNotEqual(key,l.fit_context(req,[{"data":"two"}]))
+        req.locked_tags=["bowl gift"]
+        req.evidence.keywords=[r.Keyword(phrase="bowl gift",clicks="900")]
+        self.assertEqual(key,l.fit_context(req,photos))
+        req.facts="ชามไม้"
+        self.assertFalse(l.load_fit(req.review_id,l.fit_context(req,photos),{"bowl gift"}))
+
+    def test_v12_review_reuses_only_matching_product(self):
+        import research as r, uuid
+        tags=[f"bell {i}" for i in range(13)]
+        prior=dict(name="Bell",pipeline="hydrogen",target="review",review_id=str(uuid.uuid4()),
+                   current=dict(self.fields,tags=tags),facts="Brass bell",
+                   evidence=dict(source="eRank",keywords=[dict(phrase=t,checked_on=r.today()) for t in tags]))
+        def output(terms):
+            return SimpleNamespace(output_text=json.dumps(dict(title="Bell",description="A bell",questions=[],
+                match="no photos",summary="Checked",choices=[dict(phrase=t,intent="Product",
+                family=t,fit="Seller",reason="review") for t in terms])))
+        with patch.object(self.app,"get_genai_client") as client:
+            ai=client.return_value
+            ai.interactions.create.side_effect=[output(tags),output([]),output(tags)]
+            ai.decisions.create.return_value.answers={f"tag{i}":SimpleNamespace(choice="Core",confidence=.9) for i in range(13)}
+            for expected,facts in [(0,"Brass bell"),(13,"Brass bell"),(0,"Bronze bell")]:
+                got=self.client.post("/api/listings/generate",json=dict(prior,facts=facts))
+                self.assertEqual(got.status_code,200,got.text[:200])
+                self.assertEqual(got.json()["portfolio"]["reused_fit"],expected)
+                if expected:
+                    prompt=ai.interactions.create.call_args.kwargs["input"][-1]["text"]
+                    self.assertIn('"allowed_tags": []',prompt)
+                    self.assertNotIn(prior["review_id"],prompt)
+
+    def test_v12_review_historical_demand_only(self):
+        import listings as l, research as r
+        terms=["collector gift","vintage figure","other decor","new gift","figurine","small gift"]
+        choices=[l.IntentChoice(phrase=t,intent="Theme",fit="Uncertain",family=t,reason="Missing")
+                 for t in terms]
+        req=l.WriteRequest(name="Figure",facts="A figurine",current=self.fields,
+             evidence=r.Evidence(recovery_tags=[terms[i] for i in [0,1,2,4,5]]))
+        rows={t:r.Keyword(phrase=t,clicks="20",checked_on=r.today()) for t in terms}
+        rows[terms[2]].clicks="< 20"
+        client=Mock()
+        client.decisions.create.return_value.answers={f"fit{i}":SimpleNamespace(choice=v,confidence=conf)
+            for i,(v,conf) in enumerate([("Commercial",.9),("Commercial",.95),("Direct",.9),("Commercial",.5)])}
+        checks=l.recheck_demand(client,req,choices,rows)
+        self.assertEqual(len(checks),4)
+        self.assertEqual([c.fit for c in choices],["Use","Uncertain","Uncertain","Uncertain","Seller","Uncertain"])
+        self.assertEqual(choices[0].intent,"Recipient")
+        self.assertNotIn("clicks",str(client.decisions.create.call_args))
+        client.decisions.create.return_value.answers={}
+        with self.assertRaises(l.HTTPException):l.recheck_demand(client,req,choices,rows)
+
     def test_v11_orders_consensus_and_fail_closed(self):
         import listings as l, research as r
         req=l.WriteRequest(name="Object",current=self.fields,evidence=r.Evidence(),optimize=True)
