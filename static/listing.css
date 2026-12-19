@@ -343,3 +343,44 @@
 #lsOffer datalist[hidden] { display: none; }
 #lsEtsyProfiles .ls-inputs { margin-top: 12px; }
 #lsGrid #lsReceipt[data-verified="false"] { color: inherit; background: var(--glass); }
+
+/* Keyword Manager */
+#lsManager {
+  margin:auto; padding:0; width:min(1060px,96vw); max-height:92dvh;
+  border:1px solid var(--border-strong); border-radius:18px; color:var(--text-main);
+  background:#211913; font-size:14px; text-align:left;
+}
+#lsManager[open] {display:flex;flex-direction:column}
+#lsManager::backdrop {background:#090603bf}
+#lsManager :is(header,footer) {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 24px;background:#30241a}
+#lsManager h2 {font-size:22px;margin:0}
+#lsManager :is(small,p,footer span) {font-size:13px;color:var(--text-muted)}
+#lsManager small {display:block}
+#lsManager p {margin:4px 0 10px}
+#lsManager .km-body {overflow:auto;padding:18px 24px;overscroll-behavior:contain}
+#lsKmSelected,.km-controls {display:flex;flex-wrap:wrap;gap:7px}
+#lsKmSelected div {display:flex;border:1px solid var(--border-strong);border-radius:9px;overflow:hidden}
+#lsKmSelected button {color:var(--text-main);font-size:13px;background:#34271e;padding:8px 10px}
+#lsKmSelected button[data-lock] {border-left:1px solid var(--border-strong);color:var(--accent)}
+#lsKmSelected button[aria-pressed="true"] {color:#271704;background:var(--accent);font-weight:650}
+#lsKmSelected button:focus-visible {outline:2px solid white;outline-offset:-3px}
+#lsManager .km-controls {margin:15px 0 8px;align-items:end;gap:12px}
+#lsManager label {flex:1;min-width:150px;color:var(--text-muted);font-size:13px}
+#lsManager :is(input,select){display:block;width:100%;padding:9px;margin-top:4px;border-radius:8px;background:#160f0b;border:1px solid var(--border-strong);color:var(--text-main)}
+#lsKmDelta {border-left:3px solid var(--accent);padding:6px 12px;background:#ffffff07;overflow-wrap:anywhere}
+#lsManager .km-scroll {overflow:auto;max-height:38dvh;border:1px solid var(--border);border-radius:10px;margin-bottom:8px}
+#lsManager table {width:100%;border-spacing:0;font-size:13px;font-variant-numeric:tabular-nums}
+#lsManager :is(th,td){text-align:left;padding:9px;border-bottom:1px solid var(--border)}
+#lsManager th {position:sticky;top:0;background:#3b2d22;color:var(--accent)}
+#lsManager td:first-child {min-width:145px}
+#lsManager td:last-child {position:sticky;right:0;background:#2a2018}
+#lsManager th:last-child {right:0;z-index:1}
+#lsManager footer button {flex-shrink:0}
+@media(max-width:600px) {
+  #lsManager :is(header,footer,.km-body){padding:10px 12px}
+  #lsManager h2 {font-size:18px}
+  #lsManager label {min-width:120px}
+  #lsManager footer span {font-size:11px}
+  #lsManager .km-scroll {max-height:46dvh}
+  #lsManager :is(th,td){padding:6px}
+}

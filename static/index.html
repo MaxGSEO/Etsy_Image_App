@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
-  <link rel="stylesheet" href="/static/listing.css?v=studio-integrated-1" />
+  <link rel="stylesheet" href="/static/listing.css?v=keywords-1" />
 </head>
 <body>
   <div class="ambient-bg"></div>
@@ -757,7 +757,7 @@
             <div class="ls-highlight" id="lsTitleHighlight" hidden></div>
           </div>
           <div class="ls-field">
-            <div class="ls-row"><h2>Tags</h2><button class="text-btn" id="lsEditTags">Edit tags</button>
+            <div class="ls-row"><h2>Tags</h2><button class="ghost-btn" id="lsKmOpen">Keyword Manager</button><button class="text-btn" id="lsEditTags">Edit tags</button>
               <span id="lsTagCount"></span><button class="text-btn" data-copy="tags">Copy</button></div>
             <div id="lsChips"></div>
             <textarea aria-label="Tags separated by commas" rows="3" id="lsTags" placeholder="Type tags separated by commas"></textarea>
@@ -868,6 +868,30 @@
         <div id="lsObservations"></div>
         <details id="lsManual"><summary>Product details · กรอกข้อมูลเพิ่มเติม</summary><div id="lsManualRows"></div></details>
       </dialog>
+      <dialog id="lsManager" aria-labelledby="lsManagerHeading">
+        <header><div><small id="lsKmProduct"></small><h2 id="lsManagerHeading">Keyword Manager</h2></div>
+          <button class="text-btn" id="lsKmCancel">Cancel</button></header>
+        <div class="km-body">
+          <div class="km-selection"><strong id="lsKmCount"></strong>
+            <p>Lock tags to keep them during generation. Choose an unlocked tag to replace it.</p>
+            <div id="lsKmSelected"></div>
+          </div>
+          <div class="km-controls">
+            <label>Compare from<select id="lsKmFrom"></select></label>
+            <label>To<select id="lsKmTo"></select></label>
+            <button id="lsKmMore" class="text-btn" hidden>Load older revisions</button>
+          </div>
+          <div id="lsKmDelta"></div>
+          <div class="km-controls">
+            <label>Search or enter a tag<input id="lsKmSearch" type="search" placeholder="Find a phrase…" autocomplete="off"></label>
+            <label>Show<select id="lsKmScope"><option value="all">All keywords</option><option value="past">Previously selected</option><option value="removed">Removed in comparison</option><option value="added">Added in comparison</option><option value="available">Available to add</option></select></label>
+          </div>
+          <p id="lsKmHint" role="status"></p>
+          <div class="km-scroll"><table><thead><tr><th>Keyword</th><th>Searches</th><th>Clicks</th><th>CTR</th><th>Competition</th><th>Last selected</th><th>Action</th></tr></thead><tbody id="lsKmRows"></tbody></table></div>
+          <p>Latest saved eRank check per phrase across loaded revisions. Unknown means no estimate. Check old phrases against current facts before reuse.</p>
+        </div>
+        <footer><span>Apply changes, then save a revision with Save draft.</span><button id="lsKmApply" class="primary-btn">Apply changes</button></footer>
+      </dialog>
       <dialog id="lsProposal">
         <h2 id="lsProposalTitle">Review suggested changes</h2>
         <div id="lsComparison" hidden></div>
@@ -944,7 +968,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/listing.js?v=studio-integrated-1"></script>
-  <script src="/static/app.js?v=studio-integrated-1"></script>
+  <script src="/static/listing.js?v=keywords-1"></script>
+  <script src="/static/app.js?v=keywords-1"></script>
 </body>
 </html>

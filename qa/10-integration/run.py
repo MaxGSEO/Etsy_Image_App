@@ -6,6 +6,10 @@ import sys
 import time
 
 qa = Path(__file__).resolve().parent
+check = "five.py"
+if "--keywords" in sys.argv:
+    sys.argv.remove("--keywords")
+    check = "keywords.py"
 with socket.socket() as probe:
     probe.bind(("127.0.0.1",8920))
 server = subprocess.Popen([sys.argv[1], "-B", qa/"serve.py", *sys.argv[2:]])
@@ -20,7 +24,7 @@ try:
             time.sleep(0.2)
     else:
         raise TimeoutError("Studio did not start")
-    subprocess.run([sys.executable, qa/"five.py"], check=True)
+    subprocess.run([sys.executable, qa/check], check=True)
 finally:
     server.terminate()
     server.wait()

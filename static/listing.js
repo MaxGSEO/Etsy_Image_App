@@ -8,6 +8,7 @@ const listing = (() => {
   const key = text => text.trim().toLowerCase().replace(/\s+/g, ' ');
   const options = (select, rows) => select.replaceChildren(...rows.map(([label, value]) => new Option(label, value)));
   let id, revision, photos, evidence, reasons, questions, catalog, active, proposal;
+  let lockedTags = [];
   let acceptedReview, pendingReview, descriptionSections = [];
   let factSheet = [], sellerPrompts = [], reviewReset = [];
   let conflict = null, storedVersion = 0, initialSaveId = '';
@@ -139,7 +140,7 @@ const listing = (() => {
       $('Intake').open = true;
       throw requestError({field:'name', message:'Enter a working name under Product details.'});
     }
-    return {name, sku: $('Sku').value.trim(), contents: $('Contents').value,
+    return {name, locked_tags:lockedTags, sku: $('Sku').value.trim(), contents: $('Contents').value,
       facts: $('Facts').value.trim(), fact_sheet: factSheet, seller_prompts: sellerPrompts, photo_ids: photos, evidence};
   }
 
@@ -250,6 +251,162 @@ const listing = (() => {
     } catch (err) { $('SheetStatus').textContent = err.message; }
     finally { $('Sheet').inert = false; }
   });
+
+  // Edit a local selection until the seller explicitly applies it.
+  let kmTags, kmLocks, kmSlot, kmVersions, kmBefore, kmPool;
+  function kmReadPage(page) {
+    kmVersions.push(...page.revisions);
+    kmBefore = page.before;
+    $('KmMore').hidden = !kmBefore;
+    const choices = kmVersions.map(v => ['v' + v.revision + ' · ' + v.saved_at.slice(0,10), String(v.revision)]);
+    for (const field of ['KmFrom','KmTo']) {
+      const prior = $(field).value;
+      options($(field), [['Working tags','now'], ...choices]);
+      $(field).value = prior || 'now';
+    }
+    kmPool = new Map();
+    function note(phrase, row, selected) {
+      const k = key(phrase);
+      const entry = kmPool.get(k) || {phrase};
+      if (selected && !entry.last) entry.last = selected;
+      if (row && (!entry.row || (row.checked_on || '') > (entry.row.checked_on || ''))) entry.row = row;
+      kmPool.set(k, entry);
+    }
+    for (const row of keywordMap().values()) note(row.phrase, row);
+    for (const term of evidence.alternatives || []) note(term);
+    for (const version of kmVersions) {
+      for (const term of version.tags) note(term, null, version.revision);
+      for (const row of version.rows) note(row.phrase, row);
+    }
+    for (const tag of kmTags) note(tag);
+  }
+
+  function kmDraw() {
+    const esc = escapeHtml;
+    const current = new Set(kmTags.map(key));
+    const version = value => value === 'now' ? {tags:kmTags, locked:[...kmLocks]} :
+      kmVersions.find(v => String(v.revision) === value);
+    const left = version($('KmFrom').value), right = version($('KmTo').value);
+    const diff = (a,b) => a.filter(t => !b.some(x => key(x) === key(t)));
+    const removed = diff(left.tags,right.tags), added = diff(right.tags,left.tags);
+    $('KmDelta').replaceChildren();
+    for (const [label,items] of [['Added',added],['Removed',removed],['Locked',diff(right.locked,left.locked)],['Unlocked',diff(left.locked,right.locked)]]) {
+      if (!items.length) continue;
+      const line = document.createElement('div');
+      line.textContent = label + ' · ' + items.join(', ');
+      $('KmDelta').append(line);
+    }
+    if (!$('KmDelta').children.length) $('KmDelta').textContent = 'Same tags and locks.';
+    $('KmCount').textContent = kmTags.length + ' / 13 tags · ' + kmLocks.size + ' locked';
+    $('KmSelected').innerHTML = kmTags.map((t,i) => {
+      const locked = kmLocks.has(key(t));
+      return '<div><button data-slot="' + i + '" aria-pressed="' + (kmSlot === i) + '" ' +
+        (locked ? 'disabled' : '') + '>' + esc(t) + '</button><button data-lock="' + i +
+        '" aria-pressed="' + locked + '" aria-label="' + (locked ? 'Unlock ' : 'Lock ') + esc(t) +
+        '">' + (locked ? 'Locked' : 'Lock') + '</button></div>';
+    }).join('');
+    const q = $('KmSearch').value.trim(), scope = $('KmScope').value;
+    let candidates = [...kmPool.values()].filter(({phrase,last}) => {
+      const k = key(phrase);
+      return k.includes(key(q)) && (scope === 'all' || (scope === 'past' && last) ||
+        (scope === 'available' && !current.has(k)) || (scope === 'added' && added.map(key).includes(k)) ||
+        (scope === 'removed' && removed.map(key).includes(k)));
+    });
+    const demand = entry => {
+      const value = entry.row?.searches?.replaceAll(',', '');
+      return value && /^\d+$/.test(value) ? Number(value) : value?.startsWith('<') ? 0 : -1;
+    };
+    const strong = tags => tags.filter(t => demand(kmPool.get(key(t)) || {}) >= 20);
+    const lost = strong(removed);
+    const summary = document.createElement('div');
+    summary.textContent = 'Tags with 20+ monthly searches · ' + strong(left.tags).length + ' → ' + strong(right.tags).length +
+      (lost.length ? ' · Check before dropping: ' + lost.join(', ') : '');
+    $('KmDelta').append(summary);
+    candidates.sort((a,b) => demand(b)-demand(a));
+    if (scope === 'all' && q && !kmPool.has(key(q))) candidates.unshift({phrase:q});
+    const action = kmSlot !== null ? 'Swap' : kmTags.length < 13 ? 'Add' : '';
+    $('KmHint').textContent = (kmSlot !== null ? 'Replace “' + kmTags[kmSlot] + '”' :
+      action ? 'Add a keyword' : 'Select an unlocked tag above to swap') + ' · ' + candidates.length + ' results';
+    $('KmRows').innerHTML = candidates.map(({phrase,last,row}) => {
+      const selected = current.has(key(phrase));
+      const invalid = count(phrase)>20 || /[,\r\n]/.test(phrase);
+      const control = selected ? 'Selected' : invalid ? 'Invalid tag' : !action ? '—' :
+        '<button class="text-btn" data-add="' + esc(phrase) + '">' + action + '</button>';
+      return '<tr><td>' + esc(phrase) + '<small>' + esc(row?.checked_on || 'Unchecked') + '</small></td>' +
+        ['searches','clicks','ctr','competition'].map(n=>'<td>'+esc(row?.checked_on ? row[n] || '—' : '—')+'</td>').join('') +
+        '<td>' + (last ? 'v'+last : '—') + '</td><td>' + control + '</td></tr>';
+    }).join('');
+  }
+
+  $('KmOpen').onclick = () => run('Opening keywords…', async () => {
+    if (!validate()) throw new Error('Fix the highlighted fields before opening Keyword Manager.');
+    const page = id ? await api('/'+id+'/keywords') : {revisions:[],before:null};
+    kmTags = readCopy().tags;
+    kmLocks = new Set(lockedTags.map(key));
+    kmSlot = null;
+    kmVersions = [];
+    $('KmSearch').value = '';
+    $('KmScope').value = 'all';
+    $('KmProduct').textContent = $('Name').value || 'New product';
+    kmReadPage(page);
+    $('KmFrom').value = String(kmVersions[!dirty && kmVersions.length>1 ? 1 : 0]?.revision || 'now');
+    $('KmTo').value = 'now';
+    kmDraw();
+    $('Manager').showModal();
+    $('Manager').querySelector('.km-body').scrollTop = 0;
+  });
+  $('KmMore').onclick = async () => {
+    const product = id, versions = kmVersions;
+    $('KmMore').disabled = true;
+    try {
+      const page = await api('/'+product+'/keywords?before='+kmBefore);
+      if (versions === kmVersions && product === id) { kmReadPage(page); kmDraw(); }
+    } catch (err) { $('KmHint').textContent = err.message; }
+    finally { $('KmMore').disabled = false; }
+  };
+  for (const control of ['KmFrom','KmTo','KmScope']) $(control).onchange = kmDraw;
+  $('KmSearch').oninput = kmDraw;
+  $('KmSelected').onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    const i = Number(button.dataset.lock ?? button.dataset.slot);
+    if (button.hasAttribute('data-lock')) {
+      const tag = key(kmTags[i]);
+      if (kmLocks.has(tag)) kmLocks.delete(tag);
+      else kmLocks.add(tag);
+      if (kmSlot === i) kmSlot = null;
+    } else kmSlot = kmSlot === i ? null : i;
+    kmDraw();
+    $('KmSelected').querySelector(button.hasAttribute('data-lock') ? '[data-lock="'+i+'"]' : '[data-slot="'+i+'"]').focus();
+  };
+  $('KmRows').onclick = e => {
+    const tag = e.target.closest('[data-add]')?.dataset.add;
+    if (!tag || kmTags.some(t=>key(t)===key(tag))) return;
+    if (kmSlot !== null && !kmLocks.has(key(kmTags[kmSlot]))) kmTags[kmSlot] = tag;
+    else if (kmTags.length < 13) kmTags.push(tag);
+    if (!kmPool.has(key(tag))) kmPool.set(key(tag), {phrase:tag});
+    kmSlot = null;
+    kmDraw();
+    $('KmHint').textContent = 'Selected “' + tag + '”. Apply changes to update your draft.';
+  };
+  $('KmCancel').onclick = () => $('Manager').close();
+  $('KmApply').onclick = () => {
+    const changed = JSON.stringify(kmTags) !== JSON.stringify(readCopy().tags);
+    const previous = lockedTags;
+    lockedTags = kmTags.filter(t=>kmLocks.has(key(t)));
+    $('Manager').close();
+    if (changed) {
+      $('Tags').value = kmTags.join(', ');
+      $('Tags').dispatchEvent(new Event('input'));
+      showToast('Tags changed. Use Verify tags only to update eRank checks.');
+      editingTags = false;
+      toggle(false);
+    } else if (JSON.stringify(previous) !== JSON.stringify(lockedTags)) {
+      dirty = true;
+      status();
+      render();
+    }
+  };
 
   function keywordMap(fresh = false) {
     return new Map([...(fresh ? [] : evidence.history || []), ...evidence.keywords, ...(evidence.adaptive?.rows || []),
@@ -405,6 +562,9 @@ const listing = (() => {
       duplicates.add(key(tag));
     });
     if (copy.tags.length > 13) issues.push('Remove ' + (copy.tags.length - 13) + ' tag(s).');
+    const lost = lockedTags.filter(tag => !duplicates.has(key(tag)));
+    if (lost.length) issues.push('Restore locked tags or undo your edit and unlock in Keyword Manager: ' + lost.join(', '));
+    $('KmOpen').textContent = 'Keyword Manager' + (lockedTags.length ? ' · ' + lockedTags.length + ' locked' : '');
     $('TagError').textContent = issues.join(' ');
     $('TagCount').textContent = copy.tags.length + ' / 13';
     $('Verification').hidden = !copy.tags.length;
@@ -1243,6 +1403,7 @@ const listing = (() => {
     $('UsePhotos').checked = $('Autocomplete').checked = false;
     $('Title').value = draft.fields?.title || '';
     $('Description').value = draft.fields?.description || '';
+    lockedTags = draft.locked_tags || [];
     $('Tags').value = (draft.fields?.tags || []).join(', ');
     editingTags = !$('Tags').value;
     $('Intake').open = !draft.fields?.title;
@@ -1667,6 +1828,10 @@ const listing = (() => {
 
   function apply(names, silent = false) {
     if (!names.length) return;
+    if (names.includes('tags') && lockedTags.some(t=>!proposal.tags.some(x=>key(x)===key(t)))) {
+      error('This suggestion would remove a locked tag. Your draft is unchanged.');
+      return;
+    }
     if (acceptedReview?.title_sources?.length && !proposal.title_sources) acceptedReview.title_sources = [];
     if (names.includes('tags')) acceptedReview = names.length === fields.length ? pendingReview : null;
     if (names.includes('title')) $('Title').value = proposal.title;
@@ -1771,7 +1936,7 @@ const listing = (() => {
       ' starting point with saved v' + newer.revision + '. A separate copy keeps your work and requires a new review.';
     const sections = [
       ['Product', ({name, sku, contents, facts, fact_sheet}) => ({name, sku, contents, facts, fact_sheet})],
-      ['Copy', d => d.fields], ['Offer', d => ({...d.offer, archived:d.archived})],
+      ['Locked tags', d => d.locked_tags || []], ['Copy', d => d.fields], ['Offer', d => ({...d.offer, archived:d.archived})],
       ['Analysis references', d => d.photo_ids],
       ['Buyer order and alt text', d => d.buyer_photos.map(({image_id,alt,original}) => ({image_id,alt,original:!!original}))],
       ['Research and review', d => d.evidence],
@@ -1825,7 +1990,15 @@ const listing = (() => {
   };
   $('Version').onchange = () => {
     if (!canReplace()) { $('Version').value = storedVersion; return; }
-    run('Opening…', async () => fill(await api('/' + id + '?revision=' + $('Version').value), id, revision));
+    run('Opening…', async () => {
+      const draft = await api('/' + id + '?revision=' + $('Version').value);
+      const lost = lockedTags.filter(t=>!(draft.locked_tags || []).some(x=>key(x)===key(t)));
+      if (lost.length && !confirm('Opening this version restores its own locks. Release ' + lost.join(', ') + '?')) {
+        $('Version').value = storedVersion;
+        return;
+      }
+      fill(draft, id, revision);
+    });
   };
   $('New').onclick = () => $('Create').click();
   $('Import').onclick = () => $('File').click();

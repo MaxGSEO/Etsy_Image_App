@@ -13,7 +13,7 @@ import re
 from typing import Annotated, Literal, get_args
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from PIL import Image
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
@@ -77,6 +77,8 @@ class SheetEntry(BaseModel):
 
 
 class Product(BaseModel):
+    locked_tags: list[research.Tag] = Field(default_factory=list, max_length=13)
+
     seller_prompts: list[SellerQuestion] = Field(default_factory=list, max_length=5)
     fact_sheet: list[SheetEntry] = Field(default_factory=list, max_length=26)
     name: Name
@@ -230,6 +232,10 @@ class Draft(Product):
 
     @model_validator(mode="after")
     def check_description_sources(self):
+        selected = {research.phrase_key(t) for t in self.fields.tags}
+        locked = {research.phrase_key(t) for t in self.locked_tags}
+        if not locked <= selected or len(locked) != len(self.locked_tags):
+            raise ValueError("Locked tags must be distinct and selected. Unlock a tag before removing it.")
         if self.accepted_review and self.accepted_review.title_sources:
             if not set(self.accepted_review.title_sources) <= {s.strip() for s in self.confirmed_facts().splitlines()}:
                 raise ValueError("Recheck the title against the updated seller facts.")
@@ -315,7 +321,7 @@ def commercial_opportunity(item, row):
     return round(fit + 20*(searches or 0) + 15*(clicks or 0) + 10*(ctr or 0) + 15*room)
 
 
-def select_intents(choices, allowed, rows=None, strategy="Original"):
+def select_intents(choices, allowed, rows=None, strategy="Original", locked=()):
     """Cover each relevant shopping intent before taking a second phrase in any intent."""
     choices = [c for c in choices if c.fit in {"Seller","Photo","Use"}]
     aliases = {"wooden":"wood", "figurines":"figure", "figurine":"figure", "figures":"figure",
@@ -354,6 +360,16 @@ def select_intents(choices, allowed, rows=None, strategy="Original"):
         return relevance + demand - 2 * overlap - .25 * repeats, relevance
 
     picked_intents = []
+    for term in locked:
+        tag = research.phrase_key(term)
+        item = next((c for c in choices if research.phrase_key(c.phrase) == tag), None)
+        if not item or item.decision == "Skip" or tag not in allowed or tag in selected:
+            return []
+        selected.append(tag)
+        picked_intents.append(item.intent)
+        seen.add(signature(tag))
+        families.add(research.phrase_key(item.family))
+        used.add(item.intent)
     for first in (True, False):
         while len(selected) < 13:
             candidates = []
@@ -462,22 +478,23 @@ def review_portfolio(client, req, photos, proposal, rows, allowed):
         return
     choices = proposal.choices
     by_tag = {research.phrase_key(c.phrase): c for c in choices}
+    locked = getattr(req, "locked_tags", ())
     sets = {"Original": proposal.tags}
     intents = {by_tag[t].intent for t in proposal.tags}
     if req.evidence.previous_sets or req.evidence.history:
         # Rebuild only when current facts, duplicate families or missing checks
         # invalidate an old set. Never pass a rejected phrase to Decision 2.
         fresh = allowed.intersection(req.evidence.measurements(fresh=True))
-        standalone = select_intents(choices, fresh)
+        standalone = select_intents(choices, fresh, locked=locked)
         if len(standalone) == 13:
             sets = {"Original": standalone}
             intents = {by_tag[t].intent for t in standalone}
         for name, group in zip(("Previous", "Earlier"), req.evidence.previous_sets):
             previous = [research.phrase_key(t) for t in group]
             ranked = [by_tag[t] for t in previous if t in by_tag]
-            tags = select_intents(ranked, allowed)
+            tags = select_intents(ranked, allowed, locked=locked)
             if len(tags) != 13 or not intents <= {by_tag[t].intent for t in tags}:
-                tags = select_intents(ranked + choices, allowed)
+                tags = select_intents(ranked + choices, allowed, locked=locked)
                 name += " revised"
             if (len(tags) == 13 and intents <= {by_tag[t].intent for t in tags}
                     and not any(set(tags) == set(other) for other in sets.values())):
@@ -488,7 +505,7 @@ def review_portfolio(client, req, photos, proposal, rows, allowed):
     for strategy in strategies:
         if len(sets) == 5:
             break
-        tags = select_intents(choices, allowed, rows, "Original" if strategy == "Cumulative" else strategy)
+        tags = select_intents(choices, allowed, rows, "Original" if strategy == "Cumulative" else strategy, locked=locked)
         if (len(tags) == 13 and intents <= {by_tag[t].intent for t in tags}
                 and not any(set(tags) == set(other) for other in sets.values())):
             sets[strategy] = tags
@@ -951,6 +968,10 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
                 im.convert("RGB").save(buf, "JPEG", quality=88)
                 parts.append({"type": "image", "mime_type": "image/jpeg",
                               "data": base64.b64encode(buf.getvalue()).decode()})
+    if req.locked_tags and req.target in {"review", "tags", "all", "editorial"}:
+        data["locked_tags"] = req.locked_tags
+        prompt += ("Keep every locked_tags phrase in the tags and assess it explicitly. "
+                   "Locks are preferences, never proof of product facts. Do not invent support for them.")
     parts.append({"type": "text", "text": prompt + json.dumps(data, ensure_ascii=False)})
     try:
         result = client.interactions.create(
@@ -981,6 +1002,8 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             checked_sections(ModularDescription(sections=[DescriptionSection(section="Opening",
                 text=proposal.title, sources=proposal.title_sources)],questions=[]),req.facts)
             tags = [research.phrase_key(t) for t in proposal.tags]
+            if not {research.phrase_key(t) for t in req.locked_tags} <= set(tags):
+                raise HTTPException(409, "Keep every locked tag or review its evidence in Keyword Manager.")
             selected = [candidates[t] for t in tags if t in candidates]
             if (measured_review and len(select_intents(selected, set(candidates))) != 13) or len(set(tags)) != 13:
                 raise HTTPException(409, "The editor proposed duplicate or ineligible tags. Draft unchanged.")
@@ -1064,11 +1087,16 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             allowed -= {research.phrase_key(c.phrase) for c in proposal.choices if c.decision == "Skip"}
         for c in proposal.choices:
             c.opportunity = commercial_opportunity(c, rows[research.phrase_key(c.phrase)])
-        proposal.tags = select_intents(proposal.choices, allowed)
+        proposal.tags = select_intents(proposal.choices, allowed, locked=req.locked_tags)
+        if req.locked_tags and len(proposal.tags) != 13:
+            raise HTTPException(409, "Cannot verify a full set with these locks. Check relevance and measurements in Keyword Manager.")
         if req.pipeline == "hydrogen":
             review_portfolio(client, req, parts[:-1], proposal, rows, allowed)
         proposal.explanations = [Explanation(phrase=c.phrase, reason=c.reason) for c in proposal.choices
                                  if research.phrase_key(c.phrase) in proposal.tags][:13]
+    if req.locked_tags and req.target in {"tags", "all"}:
+        pinned = {research.phrase_key(t): t for t in req.locked_tags}
+        proposal.tags = (list(pinned.values()) + [t for t in proposal.tags if research.phrase_key(t) not in pinned])[:13]
     if isinstance(proposal, ResearchProposal):
         proposal.alternatives = ranked_alternatives(req.evidence, proposal.tags, proposal.alternatives)
     if not proposal.title.strip() or not proposal.description.strip() or not proposal.tags:
@@ -1168,6 +1196,29 @@ def get_draft(listing_id: UUID, revision: int | None = None):
             "saved_at": row["saved_at"], "missing": len(photos) - len(available_photos), "photo_ids": available_photos}
 
 
+@router.get("/{listing_id}/keywords")
+def keyword_history(listing_id: UUID, before: int | None = Query(default=None, ge=1)):
+    """Read a bounded projection of existing revisions, newest first."""
+    with db.get_conn() as conn:
+        rows = conn.execute("""SELECT revision, saved_at, body FROM listing_versions
+            WHERE id=? AND (? IS NULL OR revision < ?) ORDER BY revision DESC LIMIT 21""",
+            (str(listing_id), before, before)).fetchall()
+    revisions = []
+    for row in rows[:20]:
+        body = json.loads(row["body"])
+        evidence = body.get("evidence") or {}
+        measured = {}
+        for group in (evidence.get("history"), evidence.get("keywords"),
+                      (evidence.get("adaptive") or {}).get("rows"), evidence.get("tag_checks")):
+            for item in group or []:
+                measured[research.phrase_key(item["phrase"])] = {name: item.get(name) for name in
+                    ("phrase", "checked_on", "searches", "competition", "clicks", "ctr", "source")}
+        revisions.append(dict(revision=row["revision"], saved_at=row["saved_at"],
+                              tags=body.get("fields", {}).get("tags", []), locked=body.get("locked_tags", []),
+                              rows=list(measured.values())))
+    return {"revisions": revisions, "before": rows[19]["revision"] if len(rows) > 20 else None}
+
+
 @router.put("/{listing_id}")
 def save_draft(listing_id: UUID, draft: Draft):
     key = str(listing_id)
@@ -1180,6 +1231,10 @@ def save_draft(listing_id: UUID, draft: Draft):
             raise HTTPException(409, {"code": "revision_conflict", "message": "A newer revision exists."})
         previous = conn.execute("SELECT body FROM listing_versions WHERE id=? AND revision=?", (key, actual)).fetchone()
         prior = json.loads(previous[0]) if previous else {}
+        if prior.get("locked_tags") and "locked_tags" not in draft.model_fields_set:
+            if not {research.phrase_key(t) for t in prior["locked_tags"]} <= {research.phrase_key(t) for t in draft.fields.tags}:
+                raise HTTPException(409, "Unlock protected tags in Keyword Manager before replacing them.")
+            draft.locked_tags = prior["locked_tags"]
         if prior.get("sku") == "TEST-ELEPHANT" and not prior.get("simulation"):
             raise HTTPException(409, "This reference is read-only. Make a rehearsal copy first.")
         draft.simulation = bool(prior.get("simulation") or draft.simulation or draft.sku == "TEST-ELEPHANT")

@@ -32,6 +32,52 @@ class ListingsTest(unittest.TestCase):
                            description="A teak elephant.")
         self.data = dict(name="Teak elephant", facts="ไม้สัก", fields=self.fields)
 
+    def test_keyword_history_paging_isolation_and_legacy_lock(self):
+        locked = ["teak elephant"]
+        data = dict(self.data, locked_tags=locked, evidence={"keywords":[
+            {"phrase":"lost tag", "searches":"45", "checked_on":"2026-12-19"}]})
+        put = lambda payload: self.client.put(self.path, json=payload)
+        self.assertEqual(put(data).status_code, 200)
+        self.assertEqual(put(dict(self.data,revision=1,fields=dict(self.fields,tags=["other"]))).status_code,409)
+        for invalid in (["other"], locked*2):
+            self.assertEqual(put(dict(data,revision=1,locked_tags=invalid)).status_code,422)
+        for n in range(1,21):
+            self.assertEqual(put(dict(self.data, revision=n)).status_code,200)
+        current = self.client.get(self.path).json()
+        self.assertEqual(current["locked_tags"], locked)
+        self.assertEqual(put(dict(current, locked_tags=[],fields=dict(self.fields,tags=["other"]))).status_code,200)
+        first = self.client.get(self.path+"/keywords").json()
+        self.assertEqual(first["before"],3)
+        self.assertEqual(first["revisions"][0]["tags"],["other"])
+        self.assertEqual(first["revisions"][0]["locked"],[])
+        second = self.client.get(self.path+"/keywords?before=3").json()
+        self.assertIsNone(second["before"])
+        self.assertEqual(second["revisions"][-1]["rows"][0]["searches"],"45")
+        self.assertEqual(self.client.get("/api/listings/"+str(uuid.uuid4())+"/keywords").json()["revisions"],[])
+
+    def test_suggest_tags_keeps_locks_when_model_omits_them(self):
+        import listings
+        client = Mock()
+        proposed = dict(self.fields, tags=[f"option {i}" for i in range(13)],
+                        questions=[], explanations=[])
+        client.interactions.create.return_value.output_text = json.dumps(proposed)
+        req = listings.WriteRequest(name="Elephant", facts="Teak", target="tags",
+                                    current=self.fields, locked_tags=["teak elephant"])
+        result = listings.write_copy(req, client)
+        self.assertEqual(len(result.tags),13)
+        self.assertIn("teak elephant", result.tags)
+
+    def test_locked_selection_all_strategies(self):
+        import listings, research
+        choices = [listings.IntentChoice(phrase=f"animal {i}", intent="Product", family=str(i),
+                   reason="Test", fit="Seller", decision="Core") for i in range(16)]
+        rows = {c.phrase:research.Keyword(phrase=c.phrase) for c in choices}
+        for strategy in ("Original","Demand","Commercial","Balanced","Breadth"):
+            chosen = listings.select_intents(choices,set(rows),rows,strategy,locked=["Animal 15"])
+            self.assertEqual(len(set(chosen)),13)
+            self.assertIn("animal 15",chosen)
+        self.assertEqual(listings.select_intents(choices,set(rows),locked=["unsupported"]),[])
+
     def buyer_draft(self):
         db = self.app.db
         files = [uuid.uuid4().hex + ".png" for _ in range(3)]
