@@ -1,0 +1,58 @@
+--- a/listings.py
++++ b/listings.py
+@@ -19,6 +19,8 @@
+
+ import db
+ import research
++from market.snapshot import RESEARCH_MEDIA_PREFIX
++from market.storage import SnapshotStore
+
+ router = APIRouter(prefix="/api/listings")
+ router.include_router(research.router)
+@@ -185,6 +187,7 @@
+
+
+ class Draft(Product):
++    market_snapshot_id: str | None = Field(default=None, max_length=80)
+     buyer_photos: list[BuyerPhoto] = Field(default_factory=list, max_length=20)
+     offer: Offer = Field(default_factory=Offer)
+     simulation: bool = False
+@@ -1100,12 +1103,19 @@
+         if prior.get("sku") == "TEST-ELEPHANT" and not prior.get("simulation"):
+             raise HTTPException(409, "This reference is read-only. Make a rehearsal copy first.")
+         draft.simulation = bool(prior.get("simulation") or draft.simulation or draft.sku == "TEST-ELEPHANT")
++        if "market_snapshot_id" not in draft.model_fields_set:
++            draft.market_snapshot_id = prior.get("market_snapshot_id")
++        if draft.market_snapshot_id is not None:
++            try:
++                SnapshotStore(db.DATA_DIR).load(draft.market_snapshot_id)
++            except (FileNotFoundError, ValueError):
++                raise HTTPException(422, "Select an available market snapshot.") from None
+         body = draft.model_dump_json(exclude={"revision", "photo_ids", "buyer_photos"})
+         if len(body) > 300000:
+             raise HTTPException(413, "This draft exceeds 300,000 characters.")
+         conn.execute("INSERT INTO listing_versions VALUES (?,?,?,?,?)", (key, next_rev, draft.name, body, saved))
+         seen = set()
+         for i, slot in enumerate(draft.buyer_photos):
+             meta = conn.execute("SELECT operation FROM images WHERE id=?", (slot.image_id,)).fetchone()
+             if not meta or slot.image_id in seen:
+                 raise HTTPException(409, f"Remove missing or duplicate buyer photo {i+1}.")
+@@ -1165,6 +1175,8 @@
+         raise HTTPException(422, "Use an English Etsy US dossier replay JSON with valid copy and evidence.")
+
+ def buyer_file(image_id):
+     if not image_id or "/" in image_id or "\\" in image_id:
+         raise HTTPException(409, "Select the missing photo again.")
++    if image_id.startswith(RESEARCH_MEDIA_PREFIX):
++        raise HTTPException(422, "Research media cannot be used in a buyer gallery.")
+     path = db.OUTPUTS_DIR / image_id
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -10,6 +10,7 @@
+     pip install --no-cache-dir -r requirements.txt
+
+ COPY app.py db.py etsy_drafts.py listings.py research.py AGENTS.md ./
++COPY market ./market
+ COPY static ./static
+
+ RUN mkdir -p /app/outputs
