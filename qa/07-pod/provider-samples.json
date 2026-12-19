@@ -1,0 +1,39 @@
+{
+  "provenance": {
+    "apify": "Synthetic replay using the ImageFlow input builders and normalizer, plus the in-repo niche-preview test shape.",
+    "scrapier": "Synthetic field-presence scenario. Field names are illustrative and do not describe a verified provider schema.",
+    "scope": "Etsy keyword results and product detail. No provider request or billing event."
+  },
+  "expected_relevant_ids": ["100001", "100002", "100003"],
+  "apify": {
+    "keyword_search": {
+      "input": {"query": "gardening shirt", "maxItems": 100, "minRating": null, "minReviews": null, "priceMin": null, "priceMax": null},
+      "pages": [
+        {"ordinal": 1, "rows": [{"listingId": "100001", "title": "Garden shirt", "shopName": "Terrace Fiction", "price": "24.95", "currency": "USD", "images": ["https://cdn.invalid/a"], "reviewCount": 0}, {"listingId": "100002", "title": "Planter shirt", "shopName": "Terrace Fiction", "price": "18.95", "currency": "USD"}]},
+        {"ordinal": 2, "rows": [{"id": "100001", "title": "Garden shirt"}, {"listingId": "100004", "title": "Digital download", "currency": "USD"}]}
+      ],
+      "status": "complete", "estimated_usd_per_1000_rows": "2.50"
+    },
+    "product_detail": {
+      "input": {"direct_urls": ["https://etsy.example/listing/100001", "https://etsy.example/listing/100002"]},
+      "pages": [{"ordinal": 1, "rows": [{"listingId": "100001", "title": "Garden shirt", "price": "24.95", "currency": "USD", "images": ["https://cdn.invalid/a"], "reviewCount": 0, "variants": ["black"], "tags": ["garden gifts"]}, {"listingId": "100002", "title": "Planter shirt", "price": "17.50", "currency": "EUR", "reviewCount": null, "tags": null}]}],
+      "status": "complete", "estimated_usd_per_1000_rows": "5.00"
+    }
+  },
+  "scrapier": {
+    "keyword_search": {
+      "endpoint_from_spec": "etsy-search-by-keyword",
+      "pages": [
+        {"ordinal": 1, "rows": [{"remote_id": "100001", "title": "Garden shirt", "amount": "24.95", "currency": "USD", "image": "https://cdn.invalid/a"}, {"remote_id": "100003", "title": "Seed packet shirt", "amount": "17.50"}]},
+        {"ordinal": 2, "rows": [{"remote_id": "100001", "title": "Garden shirt"}, {"remote_id": "100002", "title": "Planter shirt", "amount": "21.50", "currency": "USD", "image": "https://cdn.invalid/b"}]}
+      ],
+      "status": "partial", "error_scenario": "credits_exhausted_after_two_pages", "modeled_credits_per_page": 10
+    },
+    "product_detail": {
+      "endpoint_from_spec": "etsy-product-info-by-url",
+      "pages": [{"ordinal": 1, "rows": [{"remote_id": "100001", "title": "Garden shirt", "amount": "24.95", "currency": "USD", "image": "https://cdn.invalid/a", "reviews": 0, "variants": ["black"]}]},
+                {"ordinal": 2, "rows": [{"remote_id": "100002", "title": "Planter shirt", "amount": "17.50", "currency": "EUR", "variants": ["green"], "tags": ["plant tee"]}]}],
+      "status": "complete", "modeled_credits_per_page": 10
+    }
+  }
+}

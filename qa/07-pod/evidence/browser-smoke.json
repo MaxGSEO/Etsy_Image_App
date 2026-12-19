@@ -1,0 +1,10 @@
+{
+  "desktop": "passed",
+  "mobile": "passed",
+  "filter": "passed",
+  "reopenedConcept": "passed",
+  "javascriptExceptions": [],
+  "requestOrigins": [
+    "http://127.0.0.1:8917"
+  ]
+}

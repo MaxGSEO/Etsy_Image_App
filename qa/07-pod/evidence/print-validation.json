@@ -1,0 +1,90 @@
+{
+  "rejected": {
+    "artwork_version": 1,
+    "template": {
+      "provider": "Fixture Print Co",
+      "reference": "fixture-template-not-a-provider-file",
+      "revision": "fixture r1",
+      "target_blank": "Crew-neck T-shirt",
+      "placement": "Front center",
+      "width": 600,
+      "height": 800,
+      "safe_area": [
+        90,
+        110,
+        510,
+        690
+      ],
+      "file_type": "PNG",
+      "background": "transparent",
+      "background_color": null,
+      "variant_colors": [
+        "Cream",
+        "Black"
+      ],
+      "confirmed_from_provider_template": true
+    },
+    "validation": {
+      "format": "PNG",
+      "dimensions": [
+        620,
+        800
+      ],
+      "content_bounds": [
+        0,
+        0,
+        620,
+        800
+      ],
+      "issues": [
+        "Pixel dimensions differ from the template.",
+        "Template requires transparent pixels.",
+        "Artwork extends beyond the safe area."
+      ],
+      "status": "failed",
+      "sha256": "9f5f554f85d75a3b7bdcaffa17d2be15e0f11c7d007358367534407324a1ac2f"
+    }
+  },
+  "accepted": {
+    "artwork_version": 2,
+    "template": {
+      "provider": "Fixture Print Co",
+      "reference": "fixture-template-not-a-provider-file",
+      "revision": "fixture r1",
+      "target_blank": "Crew-neck T-shirt",
+      "placement": "Front center",
+      "width": 600,
+      "height": 800,
+      "safe_area": [
+        90,
+        110,
+        510,
+        690
+      ],
+      "file_type": "PNG",
+      "background": "transparent",
+      "background_color": null,
+      "variant_colors": [
+        "Cream",
+        "Black"
+      ],
+      "confirmed_from_provider_template": true
+    },
+    "validation": {
+      "format": "PNG",
+      "dimensions": [
+        600,
+        800
+      ],
+      "content_bounds": [
+        120,
+        155,
+        476,
+        626
+      ],
+      "issues": [],
+      "status": "passed",
+      "sha256": "42f4c601ca9e1b2800bbbf1f8b45c2ffd911339b48ee2c43af9351ed4e1a182b"
+    }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "receipt": {
+    "id": "eba5b64e-67fe-5473-9962-2f9e8b7a168b",
+    "revision": 1,
+    "saved_at": "2026-12-19T08:39:58+00:00",
+    "simulation": true,
+    "artwork_version": 2
+  },
+  "draft": {
+    "seller_prompts": [],
+    "fact_sheet": [
+      {
+        "field": "Product",
+        "value": "Crew-neck T-shirt",
+        "status": "pending",
+        "observation": null,
+        "image_id": null
+      },
+      {
+        "field": "Production",
+        "value": "Fixture Print Co",
+        "status": "pending",
+        "observation": null,
+        "image_id": null
+      },
+      {
+        "field": "Shipping",
+        "value": "Pending domestic profile",
+        "status": "pending",
+        "observation": null,
+        "image_id": null
+      }
+    ],
+    "name": "POD simulation / Seed atlas Crew-neck T-shirt",
+    "sku": "POD-QA-07",
+    "contents": "unsure",
+    "facts": "",
+    "evidence": {
+      "previous_sets": [],
+      "history": [],
+      "adaptive": null,
+      "ideas": [],
+      "needs_review": false,
+      "source": "Seller facts",
+      "date": "",
+      "autocomplete_seed": "",
+      "suggestions": [],
+      "keywords": [],
+      "tag_checks": [],
+      "alternatives": [],
+      "offers": [],
+      "warnings": [],
+      "shop_counts": {}
+    },
+    "offer": {
+      "price": "",
+      "currency": "USD",
+      "quantity": "",
+      "category": "",
+      "shipping": "",
+      "processing": "",
+      "returns": "",
+      "maker": "",
+      "made": "",
+      "renewal": "",
+      "reviewed": false
+    },
+    "simulation": true,
+    "archived": false,
+    "description_sections": [],
+    "fields": {
+      "title": "Seed atlas Crew-neck T-shirt",
+      "tags": [],
+      "description": "Make a collection of invented seed shapes, including one split seed. Arrange the forms in a loose diagonal with generous negative space."
+    },
+    "accepted_review": null,
+    "questions": [
+      "Confirm partner disclosure and shipping profile."
+    ],
+    "reasons": {},
+    "buyer_photos": [
+      {
+        "image_id": "POD-QA-07_01.png",
+        "alt": "Synthetic QA mockup",
+        "digest": "45d259c754e27b8e0312a2fe9a989465bc4323fc597c5d9c9cbfb2f6100f8863",
+        "original": 0,
+        "review_status": "approved",
+        "operation": "upload"
+      }
+    ],
+    "revision": 1,
+    "missing": 0,
+    "photo_ids": []
+  }
+}
