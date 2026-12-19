@@ -758,6 +758,44 @@ class ListingsTest(unittest.TestCase):
         asyncio.run(research.carry_history(None,fresh,previous,[],self.path.split("/")[-1]))
         self.assertEqual(fresh.previous_sets,[sets[0],sets[2]])
 
+    def test_v10_click_protection_reaches_optimizer(self):
+        import listings as l, research as r
+        tags=[f"object {i}" for i in range(14)]
+        rows={t:r.Keyword(phrase=t,checked_on=r.today(),clicks="40" if i==13 else "Unknown")
+              for i,t in enumerate(tags)}
+        choices=[l.IntentChoice(phrase=t,family=t,fit="Seller",intent="Product",
+                    decision="Core",reason="Match",opportunity=1 if i==13 else 90) for i,t in enumerate(tags)]
+        ev=r.Evidence(source="eRank",keywords=list(rows.values()),previous_sets=[tags[1:]])
+        req=l.WriteRequest(name="Object",current=self.fields,evidence=ev,optimize=True)
+        pins=l.prioritize_verified(req,choices,rows,set(tags))
+        self.assertEqual(pins,[tags[-1]])
+        proposal=SimpleNamespace(tags=l.select_intents(choices,set(tags),locked=pins),choices=choices)
+        ai=Mock()
+        def vote(**kw):
+            return SimpleNamespace(answers={k:SimpleNamespace(choice=next(iter(q["criteria"])),
+                probabilities={x:1/len(q["criteria"]) for x in q["criteria"]}) for k,q in kw["questions"].items()})
+        ai.decisions.create.side_effect=vote
+        l.review_portfolio(ai,req,[],proposal,rows,set(tags),recovered=pins)
+        self.assertIn(tags[-1],proposal.tags)
+        choices[0].family=tags[-1]
+        rows[tags[0]].clicks="80"
+        self.assertEqual(l.prioritize_verified(req,choices,rows,set(tags)),[tags[0]])
+        req.locked_tags=[tags[-1]]
+        self.assertEqual(l.prioritize_verified(req,choices,rows,set(tags)),[tags[-1]])
+        req.locked_tags=[]
+        choices[-1].decision="Skip"
+        self.assertEqual(l.prioritize_verified(req,choices,rows,set(tags)),[])
+
+    def test_comparison_does_not_substitute_erank(self):
+        import asyncio, research as r
+        req=r.AdaptiveSearch(tags=[f"tag {i}" for i in range(13)],comparison=True,scrapier=True,
+                             evidence=r.Evidence())
+        plan=r.AdaptiveResult(seed="bell",measured=13,date=r.today())
+        with patch.dict("os.environ",{},clear=True), patch.object(r,"call",new=AsyncMock()) as rpc:
+            with self.assertRaises(r.HTTPException):
+                asyncio.run(r.reverse_offers(None,req,plan))
+            rpc.assert_not_awaited()
+
     def test_v6_retains_better_history_without_rewriting_model_votes(self):
         import listings, research
         terms = [f"object {n}" for n in range(14)]

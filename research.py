@@ -181,6 +181,8 @@ class Evidence(BaseModel):
 
 
 class AdaptiveSearch(BaseModel):
+    # Explicit opt-in for a single isolated competitor sample in a paired comparison.
+    comparison: bool = False
     reverse: bool = False
     scrapier: bool = False
     tags: list[Tag] = Field(min_length=13, max_length=13)
@@ -207,6 +209,12 @@ def adaptive_plan(req):
     measured = sum(bool(demand_level(rows[t].searches)) for t in tags)
     demand_count = sum(demand_level(rows[t].searches) == 2 for t in tags)
     clicks = sum(demand_level(rows[t].clicks) == 2 for t in tags)
+    if req.comparison:
+        seed = next((phrase_key(r.phrase) for r in e.keywords if r.source == "Seller seed"), "")
+        if not seed:
+            raise HTTPException(409, "A seller seed is required for comparison.")
+        return AdaptiveResult(seed=seed, measured=measured, demand_count=demand_count,
+                              click_count=clicks, date=today())
     if (measured >= 7 and demand_count >= 3 and (not req.reverse or clicks >= 2)) or (e.adaptive and e.adaptive.date == today()):
         return None
     # Broaden the seller seed to its best-supported product word across the current tags.
@@ -252,6 +260,8 @@ async def reverse_offers(session, req, result):
                     provider = "Scrapier"
         except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
             result.note = "Scrapier unavailable. Using eRank. "
+    if not items and req.scrapier and req.comparison:
+        raise HTTPException(409, "No Scrapier sample. Comparison stopped without substituting eRank.")
     if not items:
         items = (await call(session, "list_keyword_top_listings", keyword=seed, country="usa", limit=15))["listings"]
 
@@ -661,13 +671,13 @@ async def carry_history(session, evidence, previous, tags, product_id=None):
     if saved_sets:
         observed = {**rows, **evidence.measurements(fresh=True)}
         def strength(group):
-            return (sum(demand_level(observed[t].searches) == 2 and not saturated(observed[t]) for t in group),
-                    sum(bool(demand_level(observed[t].searches)) for t in group),
-                    sum(demand_level(observed[t].clicks) == 2 for t in group))
+            return (sum(demand_level(observed[t].clicks) == 2 and not saturated(observed[t]) for t in group),
+                    sum(demand_level(observed[t].searches) == 2 and not saturated(observed[t]) for t in group),
+                    sum(bool(demand_level(observed[t].searches)) for t in group))
         portfolios.sort(key=strength, reverse=True)
     evidence.previous_sets = portfolios[:2]
     # Keep both complete sets ahead of high-demand alternatives, newest first.
-    extra = [t for t,r in rows.items() if r.checked_on and demand_level(r.searches) == 2
+    extra = [t for t,r in rows.items() if r.checked_on and (demand_level(r.searches) == 2 or demand_level(r.clicks) == 2)
              and 0 < len(t) <= 20 and not re.search(r"[,\r\n]",r.phrase)]
     extra.sort(key=lambda t: (not saturated(rows[t]), t in archive, demand_level(rows[t].clicks),
                               rows[t].checked_on), reverse=True)
@@ -736,6 +746,9 @@ async def collect(session, req):
     if quota.get("is_exhausted"):
         raise HTTPException(429, "Daily eRank searches exhausted. Check Connections for the reset time.")
     if isinstance(req, AdaptiveSearch):
+        if req.comparison:
+            await reverse_offers(session, req, plan)
+            return plan
         return await expand_keywords(session, req, plan)
     if isinstance(req, TagCheck):
         sources = {phrase_key(t): "eRank tag check" for t in req.tags}

@@ -441,7 +441,7 @@ const listing = (() => {
     const list = [...choices].sort((a,b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
     const scored = list.filter(c => c.opportunity != null && selected.has(key(c.phrase))).length;
     return '<details class="ls-alternatives"><summary>Commercial opportunity · ' + scored + '/' + tags.length +
-      ' selected tags scored</summary><p>' + (['V8','V9'].includes(version) ?
+      ' selected tags scored</summary><p>' + (['V8','V9','V10'].includes(version) ?
         escapeHtml(version) + ' · Up to 40 points for fit, 10 for searches, 22 for clicks, 18 for CTR and 10 for lower competition. Low or unknown clicks reduce the CTR weight. Generic queries and repeated concepts lose portfolio points. ' :
         'Earlier scoring · Up to 40 points for relevance, 20 for searches, 15 for clicks, 10 for CTR and 15 for lower competition. ') +
       'Missing signals earn no points. &lt; 20 is a low evidence tier. ' +
@@ -1713,7 +1713,7 @@ const listing = (() => {
     progress('Reviewing the listing with Gemini…');
     const request = {...product, current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
-      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement'].includes(r.source)) && evidence.keywords.length < 60;
+      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement','V10 supplement'].includes(r.source)) && evidence.keywords.length < 60;
     let result = await api('/generate', {...request, supplement: canExpand});
     if (result.needs_supplement) {
       progress('Fewer than 13 supported tag families. Finding additional searches from confirmed facts…');
@@ -1724,7 +1724,7 @@ const listing = (() => {
       if (alternatives.length) {
         progress('Checking ' + alternatives.length + ' additional phrases with eRank…');
         const rows = await api('/research', {tags:[], alternatives});
-        evidence.keywords.push(...rows.map(r => ({...r, source:'V9 supplement'})));
+        evidence.keywords.push(...rows.map(r => ({...r, source:'V10 supplement'})));
         change();
         render();
       }

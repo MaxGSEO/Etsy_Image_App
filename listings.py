@@ -641,13 +641,32 @@ def prioritize_verified(req, choices, rows, allowed):
         allowed.difference_update(broad)
     prior = {key(t) for group in req.evidence.previous_sets for t in group}
     prior.update(key(r.phrase) for r in req.evidence.history)
+    prior.update(key(t) for t in req.evidence.recovery_tags)
     by_tag = {key(c.phrase): c for c in eligible}
     base = select_intents(eligible, allowed, locked=locks)
     intents = {by_tag[t].intent for t in base}
-    for c in sorted(eligible, key=lambda c: c.opportunity or 0, reverse=True):
+    def proven(t):
+        return rows[t].checked_on == research.today() and research.demand_level(rows[t].clicks) == 2
+
+    for c in sorted(eligible, key=lambda c: (proven(key(c.phrase)), c.opportunity or 0), reverse=True):
         t = key(c.phrase)
-        if (t not in prior or t in locks or t in broad or c.fit != "Seller"
-                or c.decision not in {"Core", "Detail"} or research.demand_level(rows[t].searches) != 2):
+        if (t not in prior or t in locks or t in broad or t not in allowed
+                or (rows[t].checked_on and rows[t].checked_on != research.today())):
+            continue
+        if proven(t):
+            if c.decision not in {"Core", "Detail", "Broad"} or generic_competition(c, rows[t]):
+                continue
+            # Require stronger measured evidence within the same need before swapping.
+            better = [u for u,other in by_tag.items() if u in allowed and u not in broad
+                      and key(other.family) == key(c.family) and other.intent == c.intent
+                      and other.fit == c.fit and other.decision in {"Core", "Detail"}
+                      and proven(u) and (other.opportunity or 0) > (c.opportunity or 0)
+                      and int(rows[u].clicks.replace(",", "")) > int(rows[t].clicks.replace(",", ""))]
+            t = max(better, key=lambda u: by_tag[u].opportunity, default=t)
+        elif (c.fit != "Seller" or c.decision not in {"Core", "Detail"}
+              or research.demand_level(rows[t].searches) != 2):
+            continue
+        if len(locks) >= 13 or t in locks or any(signature(t) == signature(pin) for pin in locks):
             continue
         proposed = select_intents(eligible, allowed, locked=locks + [t])
         if len(proposed) == 13 and intents <= {by_tag[x].intent for x in proposed} and len(
@@ -675,7 +694,7 @@ def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=
         for name, group in zip(("Previous", "Earlier"), req.evidence.previous_sets):
             previous = [research.phrase_key(t) for t in group]
             ranked = [by_tag[t] for t in previous if t in by_tag]
-            tags = select_intents(ranked, allowed, locked=req.locked_tags)
+            tags = select_intents(ranked, allowed, locked=locked)
             if len(tags) != 13 or not intents <= {by_tag[t].intent for t in tags}:
                 tags = select_intents(ranked + choices, allowed, locked=locked)
                 name += " revised"
@@ -700,8 +719,8 @@ def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=
     baseline = max(history, key=values.get, default="")
     best = max(values, key=values.get)
     optimized, points, nodes, complete = optimize_tags(
-        by_tag, rows, allowed, support, sets[best], req.locked_tags, intents)
-    comparison = dict(scoring_version="V9", optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
+        by_tag, rows, allowed, support, sets[best], locked, intents)
+    comparison = dict(scoring_version="V10", optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
     if len(sets) == 1:
         chosen = "Optimizer" if req.optimize else "Original"
         proposal.tags = optimized if req.optimize else sets["Original"]
@@ -954,7 +973,7 @@ Return all fields. When target is one field, revise that field and leave the oth
         # rejection of a tag allows the repair pass to propose replacements.
         disputed = str((correction or {}).get("issue", "")).removeprefix(
             "Check seller evidence for ").removesuffix(". Draft unchanged.").split(", ")
-        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9"}
+        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9", "V10"}
             and portfolio.selected == "Optimizer" and len(req.current.tags) == 13
             and set(req.current.tags) == set(portfolio.optimized)
             and not set(req.current.tags).intersection(disputed))
@@ -1093,8 +1112,11 @@ dimensions, themes or contents. Never include personal identifiers, SKU, shop na
         prompt += """
 In alternatives, propose up to 20 additional English Etsy tags, strongest first, each 20
 characters or fewer. Exclude the draft tags and all phrases already checked in the evidence.
-Lead with concise combinations of subject + product type, subject + decor, material + type,
-and buyer intent that could replace overlapping tags. Use relevant shop language only when
+In the first eight alternatives explore distinct buying contexts grounded in the product:
+specific recipients, occasion or milestone, collectors of the actual subject, and room or
+decor style supported by confirmed details. Skip unsupported categories. Pair a buyer use
+with the actual subject or item. Avoid generic gift phrases, religious benefits and invented
+styles. Then add concise subject + product type and material + type searches. Use relevant shop language only when
 supported by seller facts. Avoid other products, brands, unsupported attributes and filler.
 These phrases are research candidates only. Do not include them in the public listing yet.
 """
@@ -1128,6 +1150,7 @@ These phrases are research candidates only. Do not include them in the public li
                              key=lambda t:(t in protected,
                                            research.demand_level(rows[t].clicks) == 2 and not research.saturated(rows[t]),
                                            research.demand_level(rows[t].searches) == 2 and not research.saturated(rows[t]),
+                                           rows[t].source == "V10 supplement",
                                            rows[t].source in {"V5 supplement", "V6 supplement", "V7 supplement", "V8 supplement", "V9 supplement"},
                                            support.get(t, 0) >= 2, research.demand_level(rows[t].searches),
                                            not research.saturated(rows[t]), t in fresh_terms), reverse=True)
@@ -1135,8 +1158,8 @@ These phrases are research candidates only. Do not include them in the public li
             for key in ("keywords", "tag_checks", "adaptive"):
                 data["evidence"].pop(key, None)
             data["evidence"]["keywords"] = [rows[t].model_dump() for t in ordered[:60]]
-            prompt += """Reassess all prior and fresh phrases against current product facts.
-Previously checked phrases have no privileged fit. Preserve confirmed motif and product
+            prompt += """Reassess all prior and fresh phrases against current product facts. Keep accurate measured recipient and
+collector uses eligible even when they are not literal physical descriptions. Preserve confirmed motif and product
 queries with measurable demand when relevant. Reject misleading or ambiguous uses.
 """
         # Emit the ranked pool just once. Validate lengths and membership locally.
@@ -1280,7 +1303,7 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             replacements = []
             if preserve_selection:
                 proposal.tags = list(req.current.tags)
-            elif (portfolio and portfolio.scoring_version == "V9" and correction
+            elif (portfolio and portfolio.scoring_version in {"V9", "V10"} and correction
                   and str(correction.get("issue", "")).startswith("Check seller evidence for ")
                   and set(disputed).intersection(req.current.tags)):
                 proposal.tags = repair_disputed_tags(req, candidates, rows, disputed)
