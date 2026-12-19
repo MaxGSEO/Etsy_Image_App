@@ -305,6 +305,17 @@ class FinalProposal(Proposal):
     choices: list[IntentChoice] = Field(max_length=60)
 
 
+MAX_GENERIC = 3
+
+
+def demand_weight(item):
+    if not (semantic_terms(item.phrase) - GENERAL_TERMS):
+        return .35
+    if item.decision == "Broad":
+        return .6
+    return {"Seller": 1., "Photo": .85, "Use": .7}.get(item.fit, 0.)
+
+
 def commercial_opportunity(item, row):
     """Evidence points, not a sales forecast. Never infer clicks from volume or CTR."""
     if item.fit not in {"Seller", "Photo", "Use"} or item.decision == "Skip":
@@ -341,7 +352,8 @@ def commercial_opportunity(item, row):
         fit -= 25
     # A high CTR on a very small sample cannot carry a broad query on its own.
     engagement = (ctr or 0) * (1 if research.demand_level(row.clicks) == 2 else .35)
-    return round(fit + 10*(searches or 0) + 22*(clicks or 0) + 18*engagement + 10*room)
+    demand = 10*(searches or 0) + 22*(clicks or 0) + 18*engagement
+    return round(fit + demand_weight(item) * demand + 10*room)
 
 
 def generic_competition(item, row):
@@ -351,7 +363,7 @@ def generic_competition(item, row):
             "her", "him", "housewarming", "idea", "ideas", "unique", "decoration", "office"})
 
 
-# Semantic aliases affect the overlap penalty only. Exact measurements and
+# Semantic aliases affect overlap and generic classification. Measurements and
 # eligibility remain independent (e.g. statue and statuette may both have demand).
 SEMANTIC_ALIASES = {
     "statuette":"figure", "figurine":"figure", "sculpture":"figure", "statue":"figure",
@@ -394,7 +406,7 @@ def marginal_value(item, row, overlap, shops):
     evidence = research.demand_level(row.searches)
     fit = 16 if item.fit == "Seller" else 10 if item.fit == "Photo" else 5
     opportunity = item.opportunity if item.opportunity is not None else fit
-    demand = 9 if evidence == 2 else 0
+    demand = 9 * demand_weight(item) if evidence == 2 else 0
     return (opportunity + fit + demand + min(shops, 3) * 2 - overlap
             - specificity_penalty(item) - (18 if generic_competition(item, row) else 0))
 
@@ -427,12 +439,20 @@ def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, l
     covered = set().union(*(s for s in sig.values() if len(s)>1))
     pins = list(dict.fromkeys(key(t) for t in locked))
     families = {t:key(c.family) for t,c in pool.items()}
+    if (len(pins) > 13 or not set(pins) <= pool.keys()
+            or len({families[t] for t in pins}) != len(pins)
+            or len({sig[t] for t in pins}) != len(pins)):
+        return [], 0, 0, True
     words = {t:semantic_terms(t) for t in pool}
     costs = {a:{b:overlap_cost(words[a], words[b], rows[a], rows[b])
                 for b in pool if b != a} for a in pool}
     base = {t:(bonus or {}).get(t, 0) + marginal_value(c, rows[t], 0, support.get(t,0)) for t,c in pool.items()}
-    best = list(incumbent)
-    value = portfolio_value(best, by_tag, rows, support, bonus)
+    generic = {t for t in pool if not words[t] - GENERAL_TERMS}
+    best = list(incumbent) if (len(incumbent) == len(set(incumbent)) == 13
+        and set(pins) <= set(incumbent) <= pool.keys()
+        and len(generic.intersection(incumbent)) <= MAX_GENERIC
+        and required <= {pool[t].intent for t in incumbent}) else []
+    value = portfolio_value(best, by_tag, rows, support, bonus) if best else -math.inf
     nodes = 0
     exhausted = False
     options = sorted((t for t in pool if t not in pins and
@@ -445,7 +465,8 @@ def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, l
             return
         nodes += 1
         need = 13 - len(chosen)
-        if len(required - intents) > need:
+        room = MAX_GENERIC - len(generic.intersection(chosen))
+        if room < 0 or len(required - intents) > need:
             return
         if not need:
             score = round(total - sum(penalties) + 12 * len(intents), 2)
@@ -459,13 +480,14 @@ def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, l
         possible, bounds, candidates = set(intents), {}, []
         for t in available:
             family = families[t]
-            if family in seen_families or sig[t] in seen_sig:
+            if (not room and t in generic) or family in seen_families or sig[t] in seen_sig:
                 continue
             possible.add(pool[t].intent)
             penalty = max((costs[t][s] for s in chosen), default=0)
             bounds[family] = max(bounds.get(family, -math.inf), base[t] - penalty)
             candidates.append((t, penalty))
-        if len(bounds) < need or not required <= possible:
+        if (len(bounds) < need or not required <= possible or
+                len({families[t] for t,_ in candidates if t not in generic}) + room < need):
             return
         upper = (total - sum(penalties) + 12 * min(len(possible), len(intents)+need)
                  + sum(sorted(bounds.values(), reverse=True)[:need]))
@@ -531,6 +553,9 @@ def select_intents(choices, allowed, rows=None, strategy="Original", locked=(), 
         seen.add(signature(tag))
         families.add(research.phrase_key(item.family))
         used.add(item.intent)
+    generic = {t for t in allowed if not semantic_terms(t) - GENERAL_TERMS}
+    if len(generic.intersection(selected)) > MAX_GENERIC:
+        return []
     for first in (True, False):
         while len(selected) < 13:
             candidates = []
@@ -538,7 +563,8 @@ def select_intents(choices, allowed, rows=None, strategy="Original", locked=(), 
                 tag = research.phrase_key(item.phrase)
                 family = research.phrase_key(item.family)
                 sig = signature(tag)
-                if (tag not in allowed or not sig or not family or family in families or sig in seen
+                if ((tag in generic and len(generic.intersection(selected)) >= MAX_GENERIC)
+                        or tag not in allowed or not sig or not family or family in families or sig in seen
                         or (len(sig) == 1 and sig <= covered)
                         or (first and item.intent in used)):
                     continue
@@ -758,6 +784,8 @@ def prioritize_verified(req, choices, rows, allowed):
     """Honor manual locks first. Recover specific proven phrases without losing intents."""
     key = research.phrase_key
     locks = [key(t) for t in req.locked_tags]
+    if sum(not (semantic_terms(t) - GENERAL_TERMS) for t in locks) > MAX_GENERIC:
+        raise HTTPException(409, "Unlock generic tags until at most three remain locked.")
     eligible = [c for c in choices if key(c.phrase) in allowed and c.decision != "Skip"
                 and c.fit in {"Seller", "Photo", "Use"}]
     broad = {key(c.phrase) for c in eligible if generic_competition(c, rows[key(c.phrase)])} - set(locks)
@@ -794,7 +822,7 @@ def prioritize_verified(req, choices, rows, allowed):
         elif (c.fit != "Seller" or c.decision not in {"Core", "Detail"}
               or research.demand_level(rows[t].searches) != 2):
             continue
-        if len(locks) >= 13 or t in locks or any(signature(t) == signature(pin) for pin in locks):
+        if not (semantic_terms(t) - GENERAL_TERMS) or len(locks) >= 13 or t in locks or any(signature(t) == signature(pin) for pin in locks):
             continue
         proposed = select_intents(eligible, allowed, locked=locks + [t])
         if len(proposed) == 13 and intents <= {by_tag[x].intent for x in proposed} and len(
@@ -852,7 +880,7 @@ def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=
     seed = {**sets, **orders_by_name}[max(all_values, key=all_values.get)]
     optimized, points, nodes, complete = optimize_tags(
         by_tag, rows, allowed, support, seed, locked, intents, bonus=bonus)
-    comparison = dict(scoring_version="V12" if order_labels else "V10",
+    comparison = dict(scoring_version="V13" if order_labels else "V10",
                       order_labels=order_labels or {}, order_sets=orders_by_name, order_values=order_values,
                       stability_points=sum(bonus.get(t, 0) for t in optimized),
                       optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
@@ -989,7 +1017,7 @@ def repair_disputed_tags(req, candidates, rows, disputed):
     return tags
 
 
-def check_editorial_claims(client, result, facts):
+def check_editorial_claims(client, result, facts, *, recover=False):
     # Independent entailment check. Neither pass sees images, rejected values or old model explanations.
     claims = {"title": (result.title, result.title_sources)}
     claims.update({f"section{i}": (p.text, p.sources) for i,p in enumerate(result.sections)})
@@ -1015,6 +1043,8 @@ def check_editorial_claims(client, result, facts):
         failed = [k for k in claims if answers[k].choice != "yes"]
     except Exception as exc:
         raise HTTPException(502, "Editorial verification unavailable. Draft unchanged.") from exc
+    if recover and all(k.startswith("tag") for k in failed):
+        return [research.phrase_key(claims[k][0]) for k in failed]
     if failed:
         raise HTTPException(409, "Check seller evidence for " + ", ".join(
             claims[k][0] if k.startswith("tag") else k for k in failed) + ". Draft unchanged.")
@@ -1109,7 +1139,7 @@ Return all fields. When target is one field, revise that field and leave the oth
         # rejection of a tag allows the repair pass to propose replacements.
         disputed = str((correction or {}).get("issue", "")).removeprefix(
             "Check seller evidence for ").removesuffix(". Draft unchanged.").split(", ")
-        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9", "V10", "V11", "V12"}
+        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9", "V10", "V11", "V12", "V13"}
             and portfolio.selected == "Optimizer" and len(req.current.tags) == 13
             and set(req.current.tags) == set(portfolio.optimized)
             and not set(req.current.tags).intersection(disputed))
@@ -1286,7 +1316,7 @@ These phrases are research candidates only. Do not include them in the public li
                              key=lambda t:(t in protected,
                                            research.demand_level(rows[t].clicks) == 2 and not research.saturated(rows[t]),
                                            research.demand_level(rows[t].searches) == 2 and not research.saturated(rows[t]),
-                                           rows[t].source in {"V10 supplement", "V11 supplement", "V12 supplement"},
+                                           rows[t].source in {"V10 supplement", "V11 supplement", "V12 supplement", "V13 supplement"},
                                            rows[t].source in {"V5 supplement", "V6 supplement", "V7 supplement", "V8 supplement", "V9 supplement"},
                                            support.get(t, 0) >= 2, research.demand_level(rows[t].searches),
                                            not research.saturated(rows[t]), t in fresh_terms), reverse=True)
@@ -1449,6 +1479,8 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
     except Exception:
         raise HTTPException(502, "The writer is unavailable. Check the Gemini model and quota. Your draft is unchanged.")
     if isinstance(proposal, EditorialResult):
+        excluded = set()
+        rounds = 0
         try:
             checked_sections(proposal, req.facts)
             checked_sections(ModularDescription(sections=[DescriptionSection(section="Opening",
@@ -1480,17 +1512,41 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
                     if portfolio_value(tags, candidates, rows, support) < portfolio_value(baseline, candidates, rows, support):
                         raise HTTPException(409, "Recheck the proposed changes. Keep the selected tags above the historical baseline.")
             fields = Copy(title=proposal.title, tags=tags, description=proposal.render())
-            check_editorial_claims(client, proposal, req.facts)
-            if correction:
+            recover = bool(portfolio and portfolio.scoring_version == "V13")
+            while rejected := check_editorial_claims(client, proposal, req.facts, recover=recover):
+                excluded.update(rejected)
+                pins = {research.phrase_key(t) for t in req.locked_tags}
+                allowed = {t for t in candidates if rows[t].checked_on == research.today()} - excluded
+                if not pins <= allowed:
+                    raise HTTPException(409, "Check the evidence for locked tags. Draft unchanged.")
+                if rounds >= 4:
+                    raise HTTPException(409, "Review disputed tags in Keyword Manager. Draft unchanged.")
+                rounds += 1
+                required = {candidates[t].intent for t in tags if t in allowed}
+                support = req.evidence.shop_counts
+                baseline = portfolio.sets.get(portfolio.baseline, [])
+                seed = baseline if (len(set(baseline)) == len(baseline) == 13 and pins <= set(baseline) <= allowed
+                    and required <= {candidates[t].intent for t in baseline}
+                    and len(select_intents([candidates[t] for t in baseline], allowed)) == 13) else []
+                tags, *_ = optimize_tags(candidates, rows, allowed, support, seed, sorted(pins), required)
+                if len(tags) != 13:
+                    raise HTTPException(409, "Insufficient verified alternatives. Draft unchanged.")
+                proposal.tags = tags
+                fields = Copy(title=proposal.title, tags=tags, description=proposal.render())
+            if rounds:
+                proposal.summary = ("Rechecked all 13 tags after excluding " + ", ".join(sorted(excluded))
+                                    + ". Added " + ", ".join(sorted(set(tags) - previous)) + ".")[:2000]
+            elif correction:
                 proposal.summary = ("Automatically corrected and rechecked. " +
                                     (", ".join(replacements) if replacements else proposal.summary))[:2000]
-            return {"corrected": bool(correction), **proposal.model_dump(), **fields.model_dump(), "explanations":[]}
+            return {"corrected": bool(correction or rounds), "recovery_rounds": rounds,
+                    "excluded_tags": sorted(excluded), **proposal.model_dump(), **fields.model_dump(), "explanations":[]}
         except ValidationError as exc:
             if correction:
                 raise HTTPException(409, "Invalid editorial copy. Draft unchanged.") from exc
             return write_copy(original_request, client, correction={"issue": "Use a single-line title and distinct tags."})
         except HTTPException as exc:
-            if exc.status_code != 409 or correction:
+            if exc.status_code != 409 or correction or excluded:
                 raise
             return write_copy(original_request, client, correction={"issue": exc.detail, "rejected": proposal.model_dump()})
     if isinstance(proposal, PhotoSheet):
@@ -1563,9 +1619,18 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
             c.opportunity = commercial_opportunity(c, rows[research.phrase_key(c.phrase)])
         locks = prioritize_verified(req, proposal.choices, rows, allowed)
         proposal.tags = select_intents(proposal.choices, allowed, locked=locks)
+        if len(proposal.tags) < 13 and req.optimize and len(allowed) >= 13:
+            pool = {research.phrase_key(c.phrase): c for c in proposal.choices if c.decision != "Skip"
+                    and c.fit in {"Seller", "Photo", "Use"}}
+            if set(locks) <= pool.keys() & allowed:
+                complete, *_ = optimize_tags(pool, rows, allowed, req.evidence.shop_counts, [], locks, set())
+                if complete:
+                    proposal.tags = complete
         if req.supplement and req.evidence.source == "eRank":
             supported = [c for c in proposal.choices if c.fit in {"Seller", "Use"}]
-            if len(select_intents(supported, allowed, locked=req.locked_tags)) < 13:
+            if (len(select_intents(supported, allowed, locked=req.locked_tags)) < 13
+                    and (len(proposal.tags) < 13 or not set(proposal.tags) <=
+                         {research.phrase_key(c.phrase) for c in supported})):
                 return {"needs_supplement": True}
         if len(proposal.tags) != 13 and (req.locked_tags or (req.evidence.source == "eRank" and len(req.current.tags) == 13)):
             if not recovering and req.evidence.source == "eRank":

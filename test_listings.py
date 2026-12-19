@@ -608,6 +608,21 @@ class ListingsTest(unittest.TestCase):
             ai.decisions.create.side_effect=[no]
             self.assertEqual(generate().status_code,409)
             req.pop("locked_tags")
+            req["accepted_review"]["portfolio"]["scoring_version"]="V13"
+            choices.append(dict(choices[0],phrase="teak art",family="other"))
+            req["evidence"]["keywords"].append(dict(phrase="teak art",checked_on=research.today()))
+            ai.decisions.create.side_effect=[no,no,yes]
+            recovered=generate()
+            self.assertEqual(recovered.status_code,200,recovered.text)
+            self.assertEqual(recovered.json()["recovery_rounds"],2)
+            self.assertEqual(len(recovered.json()["excluded_tags"]),2)
+            self.assertFalse(set(recovered.json()["excluded_tags"]) & set(recovered.json()["tags"]))
+            req["locked_tags"]=[tags[0]]
+            ai.decisions.create.side_effect=[no]
+            self.assertEqual(generate().status_code,409)
+            req.pop("locked_tags")
+            choices.pop()
+            req["evidence"]["keywords"].pop()
             ai.decisions.create.side_effect=None
             choices.pop()
             req["evidence"]["keywords"].pop()
@@ -997,6 +1012,24 @@ class ListingsTest(unittest.TestCase):
         self.assertGreater(l.commercial_opportunity(c,strong),l.commercial_opportunity(c,weak))
         self.assertLess(l.commercial_opportunity(c,strong.model_copy(update={"clicks":"1","ctr":"100%"})),
                         l.commercial_opportunity(c,strong))
+
+    def test_generic_cap_and_demand_weight(self):
+        import listings as l, research
+        generic = ["desk decor", "office gift", "shelf display", "home art"]
+        terms = generic + [f"ganesha {i}" for i in range(10)]
+        pool = {t:l.IntentChoice(phrase=t, family=t, intent="Product", reason="Test",
+                                 fit="Seller", decision="Core") for t in terms}
+        rows = {t:research.Keyword(phrase=t, searches="500", clicks="100", ctr="70%") for t in terms}
+        for t,c in pool.items():
+            c.opportunity = l.commercial_opportunity(c, rows[t])
+        self.assertLess(pool[generic[0]].opportunity, pool[terms[-1]].opportunity)
+        self.assertFalse(l.select_intents(pool.values(),set(pool),locked=generic))
+        greedy = l.select_intents(pool.values(),set(pool))
+        best, *_ = l.optimize_tags(pool,rows,set(pool),{},terms[:13],generic[:1],set())
+        for result in (greedy,best):
+            self.assertEqual(len(result),13)
+            self.assertEqual(len(set(generic).intersection(result)),3)
+            self.assertIn(generic[0],result)
 
     def test_commercial_opportunity(self):
         import listings, research
