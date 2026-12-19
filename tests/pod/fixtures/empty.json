@@ -1,0 +1,52 @@
+{
+  "snapshot": {
+    "schema_version": 1,
+    "snapshot_id": "pod-empty",
+    "market": "US",
+    "locale": "en-US",
+    "captured_at": "2026-12-19T10:00:00Z",
+    "seed": "unmatched garden seed",
+    "source_runs": [
+      {
+        "source": "synthetic Etsy replay",
+        "status": "empty",
+        "upstream_pages": 0
+      }
+    ],
+    "terms": [
+      {
+        "phrase": "unmatched garden seed",
+        "key": "unmatched garden seed",
+        "source": "synthetic",
+        "intent": "Theme",
+        "observed_date": "2026-12-19",
+        "searches": null,
+        "raw_searches": "Unknown",
+        "clicks": null,
+        "ctr": null,
+        "competition": null,
+        "measurement_basis": "fixture",
+        "missing_reason": "unavailable"
+      }
+    ],
+    "offers": [],
+    "media": [],
+    "limitations": [
+      "Synthetic POD observations. No demand or sales inference."
+    ],
+    "cost": {
+      "credits": 0,
+      "usd": "0.00"
+    }
+  },
+  "query": "unmatched garden seed",
+  "collection_limits": {
+    "credits": 20,
+    "offers": 100
+  },
+  "remaining_budget": {
+    "credits": 20
+  },
+  "run_state": "empty",
+  "occurrences": []
+}

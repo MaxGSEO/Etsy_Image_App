@@ -1,0 +1,147 @@
+{
+  "provenance": {
+    "apify": "Synthetic replay using the ImageFlow input builders and normalizer, plus the in-repo niche-preview test shape.",
+    "scrapier": "Synthetic field-presence scenario. Field names are illustrative and do not describe a verified provider schema.",
+    "scope": "Etsy keyword results and product detail. No provider request or billing event."
+  },
+  "operations": {
+    "keyword_search": {
+      "apify": {
+        "rows": 4,
+        "distinct_ids": 3,
+        "usable_ids": [
+          "100001",
+          "100002"
+        ],
+        "used_rows": 2,
+        "coverage": {
+          "title": 2,
+          "images": 1,
+          "reviews": 1,
+          "price": 2,
+          "currency": 2,
+          "variants": 0,
+          "tags": 0
+        },
+        "status": "complete",
+        "error": null,
+        "supplied_page_ordinals": [
+          1,
+          2
+        ],
+        "contiguous_ordinals": true,
+        "modeled_usd": "0.01",
+        "modeled_credits": null,
+        "modeled_usd_per_usable": "0.005",
+        "modeled_credits_per_usable": null,
+        "real_spend": null
+      },
+      "scrapier": {
+        "rows": 4,
+        "distinct_ids": 3,
+        "usable_ids": [
+          "100001",
+          "100002",
+          "100003"
+        ],
+        "used_rows": 3,
+        "coverage": {
+          "title": 3,
+          "images": 2,
+          "reviews": 0,
+          "price": 3,
+          "currency": 2,
+          "variants": 0,
+          "tags": 0
+        },
+        "status": "partial",
+        "error": "credits_exhausted_after_two_pages",
+        "supplied_page_ordinals": [
+          1,
+          2
+        ],
+        "contiguous_ordinals": true,
+        "modeled_usd": null,
+        "modeled_credits": 20,
+        "modeled_usd_per_usable": null,
+        "modeled_credits_per_usable": 6.6667,
+        "real_spend": null
+      },
+      "shared_usable_ids": [
+        "100001",
+        "100002"
+      ],
+      "apify_only_ids": [],
+      "scrapier_only_ids": [
+        "100003"
+      ]
+    },
+    "product_detail": {
+      "apify": {
+        "rows": 2,
+        "distinct_ids": 2,
+        "usable_ids": [
+          "100001",
+          "100002"
+        ],
+        "used_rows": 2,
+        "coverage": {
+          "title": 2,
+          "images": 1,
+          "reviews": 1,
+          "price": 2,
+          "currency": 2,
+          "variants": 1,
+          "tags": 1
+        },
+        "status": "complete",
+        "error": null,
+        "supplied_page_ordinals": [
+          1
+        ],
+        "contiguous_ordinals": true,
+        "modeled_usd": "0.01",
+        "modeled_credits": null,
+        "modeled_usd_per_usable": "0.005",
+        "modeled_credits_per_usable": null,
+        "real_spend": null
+      },
+      "scrapier": {
+        "rows": 2,
+        "distinct_ids": 2,
+        "usable_ids": [
+          "100001",
+          "100002"
+        ],
+        "used_rows": 2,
+        "coverage": {
+          "title": 2,
+          "images": 1,
+          "reviews": 1,
+          "price": 2,
+          "currency": 2,
+          "variants": 2,
+          "tags": 1
+        },
+        "status": "complete",
+        "error": null,
+        "supplied_page_ordinals": [
+          1,
+          2
+        ],
+        "contiguous_ordinals": true,
+        "modeled_usd": null,
+        "modeled_credits": 20,
+        "modeled_usd_per_usable": null,
+        "modeled_credits_per_usable": 10.0,
+        "real_spend": null
+      },
+      "shared_usable_ids": [
+        "100001",
+        "100002"
+      ],
+      "apify_only_ids": [],
+      "scrapier_only_ids": []
+    }
+  }
+}

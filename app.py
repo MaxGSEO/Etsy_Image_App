@@ -33,6 +33,10 @@ TOKEN_FILE = BASE_DIR / "gemini_token.txt"
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 db.init_db()
+POD_ENABLED = os.getenv("POD_ENABLED", "0") == "1"
+if POD_ENABLED:
+    from pod import library as pod_library, routes as pod_routes
+    pod_library.init()
 
 IMAGE_MODEL = "gemini-nano-banana-3"
 VISION_MODEL = "gemini-4-hydrogen"
@@ -501,7 +505,8 @@ def health():
 
     return {
         "status": "ok",
-        "listing_release": "connections-4",
+        "listing_release": "studio-integration-1",
+        "pod_enabled": POD_ENABLED,
         "token_configured": token_ok,
         "token_source": token_source,
         "image_model": IMAGE_MODEL,
@@ -1264,6 +1269,8 @@ def get_output(filename: str):
 
 app.include_router(listings.router)
 app.include_router(etsy_drafts.router)
+if POD_ENABLED:
+    app.include_router(pod_routes.router)
 
 
 @app.post("/api/listings/generate")

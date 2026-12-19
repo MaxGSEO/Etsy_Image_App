@@ -1,0 +1,159 @@
+{
+  "art_direction": "Make a collection of invented seed shapes, including one split seed.",
+  "buyer_group": "Weekend balcony gardeners",
+  "checks": [
+    "Check wording and artwork rights for the target market.",
+    "Review contrast on the chosen variant colors.",
+    "Confirm the partner, blank, fulfillment terms and print placement."
+  ],
+  "composition": "Arrange the forms in a loose diagonal with generous negative space.",
+  "concept_id": "9e8d4394-e702-4ecc-b0c7-1574016188aa",
+  "created_at": "2026-12-19T08:39:58+00:00",
+  "evidence_links": [
+    {
+      "position": 0,
+      "snapshot_id": "pod-garden-a"
+    },
+    {
+      "position": 1,
+      "snapshot_id": "pod-garden-a"
+    },
+    {
+      "position": 2,
+      "snapshot_id": "pod-garden-a"
+    },
+    {
+      "position": 3,
+      "snapshot_id": "pod-garden-a"
+    },
+    {
+      "position": 4,
+      "snapshot_id": "pod-garden-a"
+    },
+    {
+      "position": 5,
+      "snapshot_id": "pod-garden-a"
+    },
+    {
+      "position": 0,
+      "snapshot_id": "pod-garden-b"
+    },
+    {
+      "position": 1,
+      "snapshot_id": "pod-garden-b"
+    }
+  ],
+  "name": "Seed atlas",
+  "palette": [
+    "#835145",
+    "#DB9377",
+    "#FAEADF"
+  ],
+  "placement": "Front center",
+  "snapshot_ids": [
+    "pod-garden-a",
+    "pod-garden-b"
+  ],
+  "source_opportunity": "synthetic-opportunity-07",
+  "source_rationale": "Explore Gardening for Weekend balcony gardeners through seed atlas. Research supports the theme selection. It does not establish demand.",
+  "target_blank": "Crew-neck T-shirt",
+  "theme": "Gardening",
+  "version": 1,
+  "wording": "",
+  "decision": "approved",
+  "history": [
+    {
+      "version": 1,
+      "decision": "saved",
+      "note": "Synthetic seller review for the offline rehearsal.",
+      "recorded_at": "2026-12-19T08:39:58+00:00"
+    },
+    {
+      "version": 1,
+      "decision": "approved",
+      "note": "Synthetic seller review for the offline rehearsal.",
+      "recorded_at": "2026-12-19T08:39:58+00:00"
+    }
+  ],
+  "wording_flags": [],
+  "production_reviewed": true,
+  "suggested_claims": [],
+  "proposed_copy": {
+    "title": "Seed atlas Crew-neck T-shirt",
+    "description": "Make a collection of invented seed shapes, including one split seed. Arrange the forms in a loose diagonal with generous negative space.",
+    "tags": []
+  },
+  "artwork_version": 2,
+  "template": {
+    "background": "transparent",
+    "background_color": null,
+    "confirmed_from_provider_template": true,
+    "file_type": "PNG",
+    "height": 800,
+    "placement": "Front center",
+    "provider": "Fixture Print Co",
+    "reference": "fixture-template-not-a-provider-file",
+    "revision": "fixture r1",
+    "safe_area": [
+      90,
+      110,
+      510,
+      690
+    ],
+    "target_blank": "Crew-neck T-shirt",
+    "variant_colors": [
+      "Cream",
+      "Black"
+    ],
+    "width": 600
+  },
+  "validation": {
+    "content_bounds": [
+      120,
+      155,
+      476,
+      626
+    ],
+    "dimensions": [
+      600,
+      800
+    ],
+    "format": "PNG",
+    "issues": [],
+    "sha256": "42f4c601ca9e1b2800bbbf1f8b45c2ffd911339b48ee2c43af9351ed4e1a182b",
+    "status": "passed"
+  },
+  "mockup_ids": [],
+  "handoffs": [
+    {
+      "id": "eba5b64e-67fe-5473-9962-2f9e8b7a168b",
+      "production": {
+        "artwork_version": 2,
+        "color_options": [
+          "Cream"
+        ],
+        "currency": "USD",
+        "mockups": [
+          {
+            "alt": "Synthetic QA mockup",
+            "image_id": "POD-QA-07_01.png",
+            "seller_owned_and_approved": true,
+            "sha256": "45d259c754e27b8e0312a2fe9a989465bc4323fc597c5d9c9cbfb2f6100f8863"
+          }
+        ],
+        "partner": "Fixture Print Co",
+        "print_method": "Screen print",
+        "shipping_profile": "Pending domestic profile",
+        "size_options": [
+          "S",
+          "M"
+        ],
+        "sku_plan": "POD-QA-07",
+        "unit_cost": "9.75",
+        "unresolved": [
+          "Confirm partner disclosure and shipping profile."
+        ]
+      }
+    }
+  ]
+}

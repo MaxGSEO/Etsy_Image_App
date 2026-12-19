@@ -1,0 +1,141 @@
+{
+  "snapshot": {
+    "schema_version": 1,
+    "snapshot_id": "pod-garden-b",
+    "market": "US",
+    "locale": "en-US",
+    "captured_at": "2026-12-19T10:00:00Z",
+    "seed": "gardener gift",
+    "source_runs": [
+      {
+        "source": "synthetic Etsy replay",
+        "status": "complete",
+        "upstream_pages": 0
+      }
+    ],
+    "terms": [
+      {
+        "phrase": "gardener gift",
+        "key": "gardener gift",
+        "source": "synthetic",
+        "intent": "Theme",
+        "observed_date": "2026-12-19",
+        "searches": null,
+        "raw_searches": "Unknown",
+        "clicks": null,
+        "ctr": null,
+        "competition": null,
+        "measurement_basis": "fixture",
+        "missing_reason": "unavailable"
+      }
+    ],
+    "offers": [
+      {
+        "marketplace": "etsy",
+        "remote_id": "100001",
+        "shop": "Terrace Fiction",
+        "title": "Gardening T-shirt with watering can",
+        "url": "https://etsy.example/listing/100001",
+        "matched_query_ids": [
+          "seed"
+        ],
+        "observed_at": "2026-12-19T10:00:00Z",
+        "position": 1,
+        "price": {
+          "amount": "24.95",
+          "currency": "USD",
+          "basis": "displayed"
+        },
+        "currency": "USD",
+        "price_basis": "displayed",
+        "reviews": {
+          "count": 0
+        },
+        "inclusion": {
+          "decision": "include",
+          "reason": "Physical POD candidate"
+        },
+        "media_ids": [
+          "research-garden-1"
+        ]
+      },
+      {
+        "marketplace": "etsy",
+        "remote_id": "100002",
+        "shop": "Terrace Fiction",
+        "title": "Plant keeper tee",
+        "url": "https://etsy.example/listing/100002",
+        "matched_query_ids": [
+          "seed"
+        ],
+        "observed_at": "2026-12-19T10:00:00Z",
+        "position": 2,
+        "price": {
+          "amount": "24.95",
+          "currency": "USD",
+          "basis": "displayed"
+        },
+        "currency": "USD",
+        "price_basis": "displayed",
+        "reviews": null,
+        "inclusion": {
+          "decision": "include",
+          "reason": "Physical POD candidate"
+        },
+        "media_ids": []
+      }
+    ],
+    "media": [
+      {
+        "media_id": "research-garden-1",
+        "source_url": "https://cdn.invalid/research-garden-1.png",
+        "attribution": "Synthetic research reference",
+        "captured_at": "2026-12-19T10:00:00Z",
+        "usage_status": "research_only",
+        "expires_at": null
+      }
+    ],
+    "limitations": [
+      "Synthetic POD observations. No demand or sales inference."
+    ],
+    "cost": {
+      "credits": 0,
+      "usd": "0.00"
+    }
+  },
+  "query": "gardener gift",
+  "collection_limits": {
+    "credits": 20,
+    "offers": 100
+  },
+  "remaining_budget": {
+    "credits": 20
+  },
+  "run_state": "complete",
+  "occurrences": [
+    {
+      "remote_id": "100001",
+      "source": "artwork_ocr",
+      "text": "Dew Bef0re The Doorbell",
+      "strength": "uncertain",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic artwork OCR",
+      "product_type": "T-shirt",
+      "season": "Spring",
+      "language": "en",
+      "theme": "Gardening"
+    },
+    {
+      "remote_id": "100002",
+      "source": "artwork_ocr",
+      "text": "roots at dawn",
+      "strength": "direct",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic artwork OCR",
+      "product_type": "T-shirt",
+      "season": "Spring",
+      "language": "en",
+      "theme": "Gardening"
+    }
+  ]
+}

@@ -1,0 +1,510 @@
+{
+  "scans": [
+    {
+      "query": "unmatched garden seed",
+      "run_state": "empty",
+      "collection_limits": {
+        "credits": 20,
+        "offers": 100
+      },
+      "remaining_budget": {
+        "credits": 20
+      },
+      "market": "US",
+      "locale": "en-US",
+      "captured_at": "2026-12-19T10:00:00Z",
+      "limitations": [
+        "Synthetic POD observations. No demand or sales inference."
+      ],
+      "cost": {
+        "credits": 0,
+        "usd": "0.00"
+      },
+      "snapshot_id": "pod-empty",
+      "offer_count": 0,
+      "included_count": 0,
+      "offers": []
+    },
+    {
+      "query": "other garden seed",
+      "run_state": "exhausted",
+      "collection_limits": {
+        "credits": 20,
+        "offers": 100
+      },
+      "remaining_budget": {
+        "credits": 0
+      },
+      "market": "US",
+      "locale": "en-US",
+      "captured_at": "2026-12-19T10:00:00Z",
+      "limitations": [
+        "Synthetic POD observations. No demand or sales inference."
+      ],
+      "cost": {
+        "credits": 0,
+        "usd": "0.00"
+      },
+      "snapshot_id": "pod-exhausted",
+      "offer_count": 0,
+      "included_count": 0,
+      "offers": []
+    },
+    {
+      "query": "failure replay seed",
+      "run_state": "failed",
+      "collection_limits": {
+        "credits": 20,
+        "offers": 100
+      },
+      "remaining_budget": {
+        "credits": 20
+      },
+      "market": "US",
+      "locale": "en-US",
+      "captured_at": "2026-12-19T10:00:00Z",
+      "limitations": [
+        "Synthetic POD observations. No demand or sales inference."
+      ],
+      "cost": {
+        "credits": 0,
+        "usd": "0.00"
+      },
+      "snapshot_id": "pod-failed",
+      "offer_count": 0,
+      "included_count": 0,
+      "offers": []
+    },
+    {
+      "query": "gardening shirt",
+      "run_state": "complete",
+      "collection_limits": {
+        "credits": 20,
+        "offers": 100
+      },
+      "remaining_budget": {
+        "credits": 20
+      },
+      "market": "US",
+      "locale": "en-US",
+      "captured_at": "2026-12-19T10:00:00Z",
+      "limitations": [
+        "Synthetic POD observations. No demand or sales inference."
+      ],
+      "cost": {
+        "credits": 0,
+        "usd": "0.00"
+      },
+      "snapshot_id": "pod-garden-a",
+      "offer_count": 4,
+      "included_count": 3,
+      "offers": [
+        {
+          "remote_id": "100001",
+          "title": "Gardening T-shirt with watering can",
+          "shop": "Terrace Fiction",
+          "url": "https://etsy.example/listing/100001",
+          "price": {
+            "amount": "24.95",
+            "basis": "displayed",
+            "currency": "USD"
+          },
+          "currency": "USD",
+          "price_basis": "displayed",
+          "observed_at": "2026-12-19T10:00:00Z",
+          "inclusion": "include",
+          "reason": "Physical POD candidate"
+        },
+        {
+          "remote_id": "100002",
+          "title": "Plant keeper tee",
+          "shop": "Terrace Fiction",
+          "url": "https://etsy.example/listing/100002",
+          "price": {
+            "amount": "24.95",
+            "basis": "displayed",
+            "currency": "USD"
+          },
+          "currency": "USD",
+          "price_basis": "displayed",
+          "observed_at": "2026-12-19T10:00:00Z",
+          "inclusion": "include",
+          "reason": "Physical POD candidate"
+        },
+        {
+          "remote_id": "100003",
+          "title": "Text-free seed packet shirt",
+          "shop": "Leaf Fiction",
+          "url": "https://etsy.example/listing/100003",
+          "price": {
+            "amount": "24.95",
+            "basis": "displayed",
+            "currency": "USD"
+          },
+          "currency": "USD",
+          "price_basis": "displayed",
+          "observed_at": "2026-12-19T10:00:00Z",
+          "inclusion": "include",
+          "reason": "Physical POD candidate"
+        },
+        {
+          "remote_id": "100004",
+          "title": "Gardening slogan SVG download",
+          "shop": "Digital Fiction",
+          "url": "https://etsy.example/listing/100004",
+          "price": {
+            "amount": "24.95",
+            "basis": "displayed",
+            "currency": "USD"
+          },
+          "currency": "USD",
+          "price_basis": "displayed",
+          "observed_at": "2026-12-19T10:00:00Z",
+          "inclusion": "exclude",
+          "reason": "Downloadable digital file"
+        }
+      ]
+    },
+    {
+      "query": "gardener gift",
+      "run_state": "complete",
+      "collection_limits": {
+        "credits": 20,
+        "offers": 100
+      },
+      "remaining_budget": {
+        "credits": 20
+      },
+      "market": "US",
+      "locale": "en-US",
+      "captured_at": "2026-12-19T10:00:00Z",
+      "limitations": [
+        "Synthetic POD observations. No demand or sales inference."
+      ],
+      "cost": {
+        "credits": 0,
+        "usd": "0.00"
+      },
+      "snapshot_id": "pod-garden-b",
+      "offer_count": 2,
+      "included_count": 2,
+      "offers": [
+        {
+          "remote_id": "100001",
+          "title": "Gardening T-shirt with watering can",
+          "shop": "Terrace Fiction",
+          "url": "https://etsy.example/listing/100001",
+          "price": {
+            "amount": "24.95",
+            "basis": "displayed",
+            "currency": "USD"
+          },
+          "currency": "USD",
+          "price_basis": "displayed",
+          "observed_at": "2026-12-19T10:00:00Z",
+          "inclusion": "include",
+          "reason": "Physical POD candidate"
+        },
+        {
+          "remote_id": "100002",
+          "title": "Plant keeper tee",
+          "shop": "Terrace Fiction",
+          "url": "https://etsy.example/listing/100002",
+          "price": {
+            "amount": "24.95",
+            "basis": "displayed",
+            "currency": "USD"
+          },
+          "currency": "USD",
+          "price_basis": "displayed",
+          "observed_at": "2026-12-19T10:00:00Z",
+          "inclusion": "include",
+          "reason": "Physical POD candidate"
+        }
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "language": "en",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic artwork OCR",
+      "product_type": "T-shirt",
+      "remote_id": "100001",
+      "season": "Spring",
+      "source": "artwork_ocr",
+      "strength": "uncertain",
+      "text": "Dew Bef0re The Doorbell",
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-a",
+      "position": 0,
+      "marketplace": "etsy",
+      "shop": "Terrace Fiction",
+      "included": true,
+      "saved": true,
+      "hidden": false,
+      "review": "corrected",
+      "corrected_text": "Dew Before The Doorbell"
+    },
+    {
+      "language": "en",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic Etsy title",
+      "product_type": "T-shirt",
+      "remote_id": "100001",
+      "season": "Spring",
+      "source": "seller_title",
+      "strength": "direct",
+      "text": "Gardening T-shirt with watering can",
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-a",
+      "position": 1,
+      "marketplace": "etsy",
+      "shop": "Terrace Fiction",
+      "included": true,
+      "saved": false,
+      "hidden": false,
+      "review": "pending",
+      "corrected_text": null
+    },
+    {
+      "language": "en",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic Etsy tag",
+      "product_type": "T-shirt",
+      "remote_id": "100001",
+      "season": "Spring",
+      "source": "listing_tag",
+      "strength": "direct",
+      "text": "garden gifts",
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-a",
+      "position": 2,
+      "marketplace": "etsy",
+      "shop": "Terrace Fiction",
+      "included": true,
+      "saved": false,
+      "hidden": false,
+      "review": "pending",
+      "corrected_text": null
+    },
+    {
+      "language": "en",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Analyst theme annotation",
+      "product_type": "T-shirt",
+      "remote_id": "100001",
+      "season": "Spring",
+      "source": "inferred_theme",
+      "strength": "inferred",
+      "text": "Gardening",
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-a",
+      "position": 3,
+      "marketplace": "etsy",
+      "shop": "Terrace Fiction",
+      "included": true,
+      "saved": false,
+      "hidden": false,
+      "review": "pending",
+      "corrected_text": null
+    },
+    {
+      "language": "en",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic artwork OCR",
+      "product_type": "T-shirt",
+      "remote_id": "100002",
+      "season": "Spring",
+      "source": "artwork_ocr",
+      "strength": "direct",
+      "text": "ROOTS  AT DAWN",
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-a",
+      "position": 4,
+      "marketplace": "etsy",
+      "shop": "Terrace Fiction",
+      "included": true,
+      "saved": false,
+      "hidden": false,
+      "review": "pending",
+      "corrected_text": null
+    },
+    {
+      "language": "und",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic artwork inspection",
+      "product_type": "T-shirt",
+      "remote_id": "100003",
+      "season": "Spring",
+      "source": "artwork_text_free",
+      "strength": "direct",
+      "text": null,
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-a",
+      "position": 5,
+      "marketplace": "etsy",
+      "shop": "Leaf Fiction",
+      "included": true,
+      "saved": false,
+      "hidden": false,
+      "review": "pending",
+      "corrected_text": null
+    },
+    {
+      "language": "en",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic Etsy title",
+      "product_type": "Digital file",
+      "remote_id": "100004",
+      "season": "Spring",
+      "source": "seller_title",
+      "strength": "direct",
+      "text": "Gardening slogan SVG download",
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-a",
+      "position": 6,
+      "marketplace": "etsy",
+      "shop": "Digital Fiction",
+      "included": false,
+      "saved": false,
+      "hidden": false,
+      "review": "pending",
+      "corrected_text": null
+    },
+    {
+      "language": "en",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic artwork OCR",
+      "product_type": "T-shirt",
+      "remote_id": "100001",
+      "season": "Spring",
+      "source": "artwork_ocr",
+      "strength": "uncertain",
+      "text": "Dew Bef0re The Doorbell",
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-b",
+      "position": 0,
+      "marketplace": "etsy",
+      "shop": "Terrace Fiction",
+      "included": true,
+      "saved": false,
+      "hidden": false,
+      "review": "pending",
+      "corrected_text": null
+    },
+    {
+      "language": "en",
+      "observed_at": "2026-12-19T10:00:00Z",
+      "origin": "Synthetic artwork OCR",
+      "product_type": "T-shirt",
+      "remote_id": "100002",
+      "season": "Spring",
+      "source": "artwork_ocr",
+      "strength": "direct",
+      "text": "roots at dawn",
+      "theme": "Gardening",
+      "snapshot_id": "pod-garden-b",
+      "position": 1,
+      "marketplace": "etsy",
+      "shop": "Terrace Fiction",
+      "included": true,
+      "saved": false,
+      "hidden": false,
+      "review": "pending",
+      "corrected_text": null
+    }
+  ],
+  "themes": [
+    {
+      "theme": "Gardening",
+      "unique_products": 3,
+      "unique_shops": 2,
+      "observations": 8,
+      "phrase_occurrences": 6,
+      "snapshot_ids": [
+        "pod-garden-a",
+        "pod-garden-b"
+      ],
+      "seasons": [
+        "Spring"
+      ]
+    }
+  ],
+  "phrases": [
+    {
+      "phrase": "Dew Bef0re The Doorbell",
+      "unique_products": 1,
+      "unique_shops": 1,
+      "observations": 1,
+      "phrase_occurrences": 1,
+      "sources": [
+        "artwork_ocr"
+      ]
+    },
+    {
+      "phrase": "Dew Before The Doorbell",
+      "unique_products": 1,
+      "unique_shops": 1,
+      "observations": 1,
+      "phrase_occurrences": 1,
+      "sources": [
+        "artwork_ocr"
+      ]
+    },
+    {
+      "phrase": "garden gifts",
+      "unique_products": 1,
+      "unique_shops": 1,
+      "observations": 1,
+      "phrase_occurrences": 1,
+      "sources": [
+        "listing_tag"
+      ]
+    },
+    {
+      "phrase": "Gardening T-shirt with watering can",
+      "unique_products": 1,
+      "unique_shops": 1,
+      "observations": 1,
+      "phrase_occurrences": 1,
+      "sources": [
+        "seller_title"
+      ]
+    },
+    {
+      "phrase": "ROOTS  AT DAWN",
+      "unique_products": 1,
+      "unique_shops": 1,
+      "observations": 2,
+      "phrase_occurrences": 2,
+      "sources": [
+        "artwork_ocr"
+      ]
+    }
+  ],
+  "counts": {
+    "unique_products": 3,
+    "unique_shops": 2,
+    "observations": 8,
+    "phrase_occurrences": 6
+  },
+  "filters": {
+    "product_type": [
+      "Digital file",
+      "T-shirt"
+    ],
+    "season": [
+      "Spring"
+    ],
+    "language": [
+      "en",
+      "und"
+    ],
+    "strength": [
+      "direct",
+      "inferred",
+      "uncertain"
+    ]
+  }
+}

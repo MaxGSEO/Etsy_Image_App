@@ -1,0 +1,50 @@
+diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -24,6 +24,7 @@
+ import db
+ import listings
+ import etsy_drafts
++from pod import library as pod_library, routes as pod_routes
+ 
+ BASE_DIR = Path(__file__).resolve().parent
+ STATIC_DIR = BASE_DIR / "static"
+@@ -33,6 +34,7 @@
+ OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+ STATIC_DIR.mkdir(parents=True, exist_ok=True)
+ db.init_db()
++pod_library.init()
+ 
+ IMAGE_MODEL = "gemini-nano-banana-3"
+ VISION_MODEL = "gemini-4-hydrogen"
+@@ -1264,6 +1266,7 @@
+ 
+ app.include_router(listings.router)
+ app.include_router(etsy_drafts.router)
++app.include_router(pod_routes.router)
+ 
+ 
+ @app.post("/api/listings/generate")
+diff --git a/Dockerfile b/Dockerfile
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -11,6 +11,7 @@
+ 
+ COPY app.py db.py etsy_drafts.py listings.py research.py AGENTS.md ./
+ COPY static ./static
++COPY pod ./pod
+ 
+ RUN mkdir -p /app/outputs
+ 
+diff --git a/static/index.html b/static/index.html
+--- a/static/index.html
++++ b/static/index.html
+@@ -21,6 +21,8 @@
+         <span class="brand-title">Etsy Image Studio</span>
+         <span class="brand-badge">Nano Banana 3</span>
+       </div>
++
++      <a href="/pod-lab">POD Lab</a>
+ 
+       <!-- Primary 3-Mode Workflow Switcher -->
+       <div class="mode-switcher" role="tablist" aria-label="Workspace mode">

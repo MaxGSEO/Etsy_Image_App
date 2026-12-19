@@ -124,6 +124,9 @@ html, body {
   white-space: nowrap;
 }
 
+#podLabLink[hidden] { display: none; }
+#podLabLink { text-decoration: none; }
+
 .mode-tab:hover {
   color: var(--text-main);
 }

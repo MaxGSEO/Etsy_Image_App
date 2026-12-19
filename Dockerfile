@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY app.py db.py etsy_drafts.py listings.py research.py AGENTS.md ./
 COPY market ./market
+COPY pod ./pod
 COPY static ./static
 
 RUN mkdir -p /app/outputs

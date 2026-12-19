@@ -255,6 +255,7 @@ async function checkHealth() {
   try {
     const res = await fetch('/api/health');
     const data = await res.json();
+    document.getElementById('podLabLink').hidden = !data.pod_enabled;
     if (data.token_configured) {
       el.tokenStatus.textContent = 'API Ready';
       el.tokenStatus.classList.add('ok');
