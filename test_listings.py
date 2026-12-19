@@ -194,6 +194,13 @@ class ListingsTest(unittest.TestCase):
             result = self.client.post("/api/listings/generate", json=req)
             self.assertEqual(result.status_code, 502)
             self.assertNotIn("private-provider-details", result.text)
+            for code in (402, 429):
+                error = Exception("private-provider-details")
+                error.status_code = code
+                ai.interactions.create.side_effect = error
+                result = self.client.post("/api/listings/generate", json=req)
+                self.assertEqual(result.status_code, code)
+                self.assertNotIn("private-provider-details", result.text)
 
     def test_access(self):
         with patch.dict(os.environ, APP_PASSWORD="test"):

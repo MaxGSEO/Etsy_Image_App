@@ -1478,9 +1478,11 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
             return write_copy(original_request, client, correction={"validation": errors})
         raise HTTPException(502, "The writer returned invalid copy. Your fields were kept. Try again or edit manually.")
     except Exception as exc:
-        code = getattr(exc, "code", None)
+        code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
         logging.getLogger(__name__).warning("Listing writer failure target=%s type=%s status=%s",
             req.target, type(exc).__name__, code if isinstance(code, int) else "unknown")
+        if code == 402:
+            raise HTTPException(402, "Gemini requires payment. Check AI Studio billing before retrying. Draft unchanged.") from exc
         if code == 429:
             raise HTTPException(429, "Gemini usage limit reached. Check quota before retrying. Draft unchanged.") from exc
         raise HTTPException(502, "The writer is unavailable. Check the Gemini model and quota. Your draft is unchanged.")
