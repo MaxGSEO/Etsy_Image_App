@@ -66,7 +66,8 @@ class PhotoSheet(BaseModel):
 
 class SheetEntry(BaseModel):
     field: VisibleField | Literal["Product", "Material", "Dimensions", "Weight", "Origin",
-                                  "Production", "Use", "Finish", "Condition", "Contents", "Care", "Shipping"]
+                                  "Production", "Use", "Finish", "Condition", "Contents", "Care", "Shipping",
+                                  "Included base", "Included striker", "Measurement unit"]
     value: FactText
     status: Literal["pending", "confirmed", "excluded"] = "pending"
     observation: Observation | None = None
@@ -75,7 +76,7 @@ class SheetEntry(BaseModel):
 
 class Product(BaseModel):
     seller_prompts: list[SellerQuestion] = Field(default_factory=list, max_length=5)
-    fact_sheet: list[SheetEntry] = Field(default_factory=list, max_length=23)
+    fact_sheet: list[SheetEntry] = Field(default_factory=list, max_length=26)
     name: Name
     sku: str = Field(default="", max_length=64)
     contents: Literal["item", "empty", "assembled", "unsure"] = "item"
@@ -173,7 +174,7 @@ class BuyerPhoto(BaseModel):
 class Offer(BaseModel):
     price: str = Field(default="", pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,2})?)?$")
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
-    quantity: str = Field(default="", pattern=r"^(?:[1-9][0-9]{0,5})?$")
+    quantity: str = Field(default="", pattern=r"^(?:0|[1-9][0-9]{0,5})?$")
     category: str = Field(default="", max_length=450)
     shipping: str = Field(default="", max_length=160)
     processing: str = Field(default="", max_length=100)
@@ -189,6 +190,7 @@ class Draft(Product):
     offer: Offer = Field(default_factory=Offer)
     simulation: bool = False
     archived: bool = False
+    review_reset: list[str] = Field(default_factory=list, max_length=40)
 
     description_sections: list[DescriptionSection] = Field(default_factory=list, max_length=12)
     revision: int = Field(default=0, ge=0)
@@ -1045,23 +1047,72 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
     return proposal
 
 
+def catalog_row(record, available):
+    row = dict(record)
+    body = json.loads(row.pop("body"))
+    photos = json.loads(row.pop("photos"))
+    for photo in photos:
+        photo["available"] = available(photo["image_id"])
+    offer = body.get("offer", {})
+    row["offer"] = {name: offer.get(name, "") for name in ("price", "currency", "quantity")}
+    row["selected_count"] = len(photos)
+    row["approved_count"] = sum(p["available"] and p["review_status"] == "approved" for p in photos)
+    if not available(row["cover"]):
+        row["cover"] = None
+    row["reference"] = row["sku"] == "TEST-ELEPHANT" and not row["simulation"]
+    row["simulation"] = bool(row["simulation"] or row["reference"])
+    problems = draft_blockers({**body, "simulation": row["simulation"], "buyer_photos": photos,
+                               "missing": row.pop("missing")})
+    groups = list(dict.fromkeys(problem["group"] for problem in problems))
+    receipt_status = row.pop("receipt_status")
+    receipt_revision = row.pop("receipt_revision")
+    remote_id = row.pop("receipt_remote_id")
+    row["receipt"] = (dict(status=receipt_status, revision=receipt_revision, remote_id=remote_id)
+                      if receipt_status else None)
+    if receipt_status == "verified" and remote_id and receipt_revision == row["revision"]:
+        groups.insert(0, "private")
+    elif receipt_status:
+        groups.insert(0, "reconcile")
+        problems.insert(0, issue("reconcile", "receipt", "Check the Etsy draft outcome."))
+    if not groups:
+        groups.append("local")
+    row["statuses"] = groups
+    row["first_blocker"] = problems[0] if problems else None
+    return row
+
+
 @router.get("")
 def index():
+    def available(image_id):
+        if image_id not in availability:
+            availability[image_id] = photo_available(image_id)
+        return availability[image_id]
+
+    availability = {}
     with db.get_conn() as conn:
         rows = conn.execute("""
-            SELECT id, name, revision, saved_at,
-                   json_extract(body,'$.sku') AS sku, json_extract(body,'$.archived') AS archived,
-                   json_extract(body,'$.simulation') AS simulation,
+            SELECT v.id, v.name, v.revision, v.saved_at, v.body,
+                   json_extract(v.body,'$.sku') AS sku, json_extract(v.body,'$.archived') AS archived,
+                   json_extract(v.body,'$.simulation') AS simulation,
                    COALESCE((SELECT image_id FROM buyer_photos b WHERE b.id=v.id AND b.revision=v.revision AND position=0),
                      (SELECT image_id FROM listing_photos p WHERE p.id=v.id AND p.revision=v.revision AND position=0)) AS cover,
-                   json_extract(body, '$.evidence.source') AS source,
+                   json_extract(v.body, '$.evidence.source') AS source,
                    (SELECT COUNT(*) FROM json_each(v.body, '$.evidence.tag_checks') AS k
-                    WHERE json_extract(k.value, '$.source')='eRank alternative') AS alternative_count
+                    WHERE json_extract(k.value, '$.source')='eRank alternative') AS alternative_count,
+                   (SELECT COUNT(*) FROM listing_photos p
+                    WHERE p.id=v.id AND p.revision=v.revision AND p.image_id IS NULL) AS missing,
+                   (SELECT json_group_array(json_object('image_id', image_id, 'original', original,
+                            'review_status', review_status, 'operation', operation))
+                    FROM (SELECT b.image_id, b.original, i.review_status, i.operation
+                          FROM buyer_photos b LEFT JOIN images i ON i.id=b.image_id
+                          WHERE b.id=v.id AND b.revision=v.revision ORDER BY b.position)) AS photos,
+                   e.status AS receipt_status, e.revision AS receipt_revision, e.remote_id AS receipt_remote_id
             FROM listing_versions v
-            WHERE revision=(SELECT MAX(revision) FROM listing_versions WHERE id=v.id)
-            ORDER BY saved_at DESC, rowid DESC
-        """).fetchall()
-    return {"drafts": [dict(r) for r in rows], **research.status()}
+            LEFT JOIN etsy_attempts e ON e.shop=? AND e.id=v.id
+            WHERE v.revision=(SELECT MAX(revision) FROM listing_versions WHERE id=v.id)
+            ORDER BY v.saved_at DESC, v.rowid DESC
+        """, (os.getenv("ETSY_SHOP_ID", ""),)).fetchall()
+    return {"drafts": [catalog_row(r, available) for r in rows], **research.status()}
 
 
 @router.get("/{listing_id}")
@@ -1081,8 +1132,11 @@ def get_draft(listing_id: UUID, revision: int | None = None):
             """SELECT b.image_id, b.alt, b.digest, b.original, i.review_status, i.operation
                FROM buyer_photos b LEFT JOIN images i ON b.image_id=i.id
                WHERE b.id=? AND b.revision=? ORDER BY b.position""", (key, row["revision"]))]
-    return {**json.loads(row["body"]), "buyer_photos": buyer, "revision": row["revision"], "missing": photos.count(None),
-            "photo_ids": [p for p in photos if p]}
+    for slot in buyer:
+        slot["available"] = photo_available(slot["image_id"])
+    available_photos = [p for p in photos if photo_available(p)]
+    return {**json.loads(row["body"]), "buyer_photos": buyer, "revision": row["revision"],
+            "saved_at": row["saved_at"], "missing": len(photos) - len(available_photos), "photo_ids": available_photos}
 
 
 @router.put("/{listing_id}")
@@ -1094,7 +1148,7 @@ def save_draft(listing_id: UUID, draft: Draft):
         conn.execute("BEGIN IMMEDIATE")
         actual = conn.execute("SELECT MAX(revision) FROM listing_versions WHERE id=?", (key,)).fetchone()[0]
         if (actual or 0) != draft.revision:
-            raise HTTPException(409, "A newer revision exists. Download your copy before reopening the draft.")
+            raise HTTPException(409, {"code": "revision_conflict", "message": "A newer revision exists."})
         previous = conn.execute("SELECT body FROM listing_versions WHERE id=? AND revision=?", (key, actual)).fetchone()
         prior = json.loads(previous[0]) if previous else {}
         if prior.get("sku") == "TEST-ELEPHANT" and not prior.get("simulation"):
@@ -1108,18 +1162,18 @@ def save_draft(listing_id: UUID, draft: Draft):
         for i, slot in enumerate(draft.buyer_photos):
             meta = conn.execute("SELECT operation FROM images WHERE id=?", (slot.image_id,)).fetchone()
             if not meta or slot.image_id in seen:
-                raise HTTPException(409, f"Remove missing or duplicate buyer photo {i+1}.")
+                raise HTTPException(409, issue("images", f"buyer_photos.{i}", f"Remove missing or duplicate buyer photo {i+1}."))
             seen.add(slot.image_id)
-            digest = hashlib.sha256(buyer_file(slot.image_id).read_bytes()).hexdigest()
+            digest = hashlib.sha256(buyer_file(slot.image_id, i).read_bytes()).hexdigest()
             if slot.digest and digest != slot.digest:
-                raise HTTPException(409, f"Buyer photo {i+1} changed. Select it again.")
+                raise HTTPException(409, issue("images", f"buyer_photos.{i}", f"Buyer photo {i+1} changed. Select it again."))
             if slot.original and meta[0] != "upload":
                 raise HTTPException(422, "Only an original upload can be marked as unedited.")
             conn.execute("INSERT INTO buyer_photos VALUES (?,?,?,?,?,?,?)",
                          (key, next_rev, i, slot.image_id, digest, slot.alt, slot.original))
         for i, photo in enumerate(dict.fromkeys(draft.photo_ids)):
             if not conn.execute("SELECT 1 FROM images WHERE id=?", (photo,)).fetchone():
-                raise HTTPException(409, "A photo was renamed or removed. Reload or remove that reference.")
+                raise HTTPException(409, issue("images", "photo_ids", "An analysis photo was renamed or removed. Reload the draft."))
             conn.execute("INSERT INTO listing_photos VALUES (?,?,?,?)", (key, next_rev, i, photo))
     return {"id": key, "revision": next_rev, "saved_at": saved}
 
@@ -1164,55 +1218,85 @@ def import_dossier(payload: dict):
     except (KeyError, ValueError, TypeError, IndexError, AttributeError):
         raise HTTPException(422, "Use an English Etsy US dossier replay JSON with valid copy and evidence.")
 
-def buyer_file(image_id):
-    if not image_id or "/" in image_id or "\\" in image_id:
-        raise HTTPException(409, "Select the missing photo again.")
+def photo_available(image_id):
+    if not image_id or "/" in image_id or chr(92) in image_id:
+        return False
     path = db.OUTPUTS_DIR / image_id
-    if not path.is_file() or path.is_symlink() or path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
-        raise HTTPException(409, "A listing photo is unavailable. Replace it before continuing.")
-    return path
+    return path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} and not path.is_symlink() and path.is_file()
 
 
-def inspect_revision(listing_id, revision):
+def issue(group, field, message):
+    return dict(group=group, field=field, message=message)
+
+
+def buyer_file(image_id, position=None):
+    if not photo_available(image_id):
+        field = "buyer_photos" if position is None else f"buyer_photos.{position}"
+        raise HTTPException(409, issue("images", field, "A listing photo is unavailable. Select it again."))
+    return db.OUTPUTS_DIR / image_id
+
+
+def draft_blockers(draft):
+    offer = draft.get("offer", {})
+    photos = draft.get("buyer_photos", [])
+    issues = []
+    if not draft.get("sku", "").strip():
+        issues.append(issue("facts", "sku", "Enter a SKU."))
+    if draft.get("contents") == "unsure":
+        issues.append(issue("facts", "contents", "Confirm what ships."))
+    if not (draft.get("facts", "").strip() or any(r.get("status") == "confirmed" for r in draft.get("fact_sheet", []))):
+        issues.append(issue("facts", "facts", "Add confirmed product facts."))
+    if draft.get("missing"):
+        issues.append(issue("images", "photo_ids", "Replace or remove missing analysis references."))
+    for i, photo in enumerate(photos):
+        if not photo.get("available", True):
+            issues.append(issue("images", f"buyer_photos.{i}", f"Replace missing photo {i+1}."))
+        elif photo["review_status"] != "approved" and not (draft.get("simulation") and photo["review_status"] == "pending"):
+            issues.append(issue("images", f"buyer_photos.{i}", f"Approve or replace photo {i+1}."))
+    if not any(p["original"] and p["operation"] == "upload" and p.get("available", True) for p in photos):
+        issues.append(issue("images", "buyer_photos", "Identify an unedited seller photo."))
+    for name, label in (("price", "price"), ("currency", "currency"), ("quantity", "quantity"),
+                        ("category", "category"), ("shipping", "shipping profile"),
+                        ("processing", "processing profile"), ("returns", "return policy"),
+                        ("maker", "maker"), ("made", "production date"), ("renewal", "renewal")):
+        value = str(offer.get(name, "")).strip()
+        if not value or (name == "quantity" and value == "0") or (name == "price" and not value.replace(".", "").strip("0")):
+            issues.append(issue("offer", f"offer.{name}", "Check " + label + "."))
+    for name in ("title", "description"):
+        if not draft.get("fields", {}).get(name, "").strip():
+            issues.append(issue("copy", f"fields.{name}", f"Add a {name}."))
+    if not issues and not offer.get("reviewed"):
+        issues.append(issue("review", "offer.reviewed", "Review the copy, contents and photo rights."))
+    return issues
+
+
+def checked_revision(listing_id, revision):
     draft = get_draft(listing_id)
     if draft["revision"] != revision:
         raise HTTPException(409, "The draft changed. Reload the latest revision.")
-    offer = draft.get("offer", {})
-    photos = draft["buyer_photos"]
-    issues = []
-    for name in ("price", "currency", "quantity", "category", "shipping", "processing",
-                 "returns", "maker", "made", "renewal"):
-        if not offer.get(name, "").strip() or (name == "price" and float(offer[name]) <= 0):
-            issues.append("Check " + name + ".")
-    for name in ("title", "description"):
-        if not draft["fields"][name].strip():
-            issues.append("Add a " + name + ".")
-    if not draft.get("sku", "").strip():
-        issues.append("Enter a SKU.")
-    if not photos or not any(p["original"] and p["operation"] == "upload" for p in photos):
-        issues.append("Identify an unedited seller photo.")
-    if not offer.get("reviewed") or draft["contents"] == "unsure":
-        issues.append("Review the copy, contents and photo rights.")
-    for i, photo in enumerate(photos, 1):
-        if photo["review_status"] != "approved" and not (draft.get("simulation") and photo["review_status"] == "pending"):
-            issues.append(f"Approve photo {i} in Gallery & Team.")
-    return draft, issues
+    return draft, draft_blockers(draft)
 
 
-def photo_bytes(photo):
-    data = buyer_file(photo["image_id"]).read_bytes()
+def inspect_revision(listing_id, revision):
+    draft, issues = checked_revision(listing_id, revision)
+    return draft, [problem["message"] for problem in issues]
+
+
+def photo_bytes(photo, position=None):
+    data = buyer_file(photo["image_id"], position).read_bytes()
     if hashlib.sha256(data).hexdigest() != photo["digest"]:
-        raise HTTPException(409, "A photo changed. Select it again.")
+        field = "buyer_photos" if position is None else f"buyer_photos.{position}"
+        raise HTTPException(409, issue("images", field, "A photo changed. Select it again."))
     return data
 
 
 @router.post("/{listing_id}/rehearse")
 def rehearse(listing_id: UUID, revision: int):
-    draft, issues = inspect_revision(listing_id, revision)
-    for photo in draft["buyer_photos"]:
-        photo_bytes(photo)
+    draft, issues = checked_revision(listing_id, revision)
+    for i, photo in enumerate(draft["buyer_photos"]):
+        photo_bytes(photo, i)
     if issues:
-        raise HTTPException(422, " ".join(issues))
+        raise HTTPException(422, {"message": "Resolve the highlighted fields before rehearsal.", "issues": issues})
     return dict(simulation=True, sent=False, revision=revision, photos=len(draft["buyer_photos"]),
                 tags=len(draft["fields"]["tags"]), sku=draft["sku"], status="Local rehearsal complete")
 
@@ -1234,11 +1318,13 @@ def pack(listing_id: UUID, revision: int):
         writer.writerow("'" + str(v) if str(v).lstrip().startswith(("=", "+", "-", "@")) else v for v in offer.values())
         z.writestr("offer.csv", csvfile.getvalue().encode("utf-8-sig"))
         for i, photo in enumerate(draft["buyer_photos"], 1):
-            data = photo_bytes(photo)
+            data = photo_bytes(photo, i - 1)
             filename = f"{i:02d}" + buyer_file(photo["image_id"]).suffix
             z.writestr("photos/" + filename, data)
             manifest["photos"].append(dict(file=filename, alt=photo["alt"], sha256=photo["digest"]))
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
     stream.seek(0)
+    sku = db.sanitize_product_id(draft.get("sku")) or "NO-SKU"
+    filename = f"{sku}-{listing_id}-{label}-v{revision}.zip"
     return StreamingResponse(iter(lambda: stream.read(65536), b""), media_type="application/zip",
-                             headers={"Content-Disposition": f'attachment; filename="{label}-v{revision}.zip"'})
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})

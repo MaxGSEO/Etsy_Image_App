@@ -184,7 +184,7 @@
   font:inherit; color:inherit; border:1px solid transparent; background:none; cursor:pointer; border-radius:10px; padding:7px 10px;
 }
 #lsSteps button[aria-current=step],#modeBtnProducts.active {color:var(--accent-text); background:var(--accent); font-weight:600}
-#lsSteps button:hover,#lsOrder button:hover,#lsProducts button:hover,#lsChoices button:hover {box-shadow:inset 0 0 0 1px var(--accent)}
+#lsSteps button:hover,#lsOrder button:hover,#lsChoices button:hover {box-shadow:inset 0 0 0 1px var(--accent)}
 #lsGrid:not([data-stage=photos]) :is(#lsCatalog,#lsBuyer),
 #lsGrid:not([data-stage=facts]) .ls-product,
 #lsGrid:not([data-stage=copy],[data-stage=facts]) .ls-copy,
@@ -197,9 +197,8 @@
 #lsGrid[data-stage=review] {grid-template-columns:1fr 1fr}
 #lsCatalog {border-right:1px solid var(--border);padding-right:20px}
 #lsCatalog>* ,#lsOffer>*,#lsSummary>*,#lsPreview>* {margin-bottom:16px}
-#lsProducts button,#lsOrder>div,#lsOrder button:first-child {display:flex; align-items:center; text-align:left; gap:9px}
-#lsProducts button {width:100%; border-bottom:1px solid var(--border);margin:5px 0}
-#lsProducts button[aria-pressed=true],#lsChoices button[aria-pressed=true],#lsOrder>div.current {border-color:var(--accent); background:rgba(243,200,139,.07)}
+#lsOrder>div,#lsOrder button:first-child {display:flex; align-items:center; text-align:left; gap:9px}
+#lsChoices button[aria-pressed=true],#lsOrder>div.current {border-color:var(--accent); background:rgba(243,200,139,.07)}
 #lsProducts img,#lsOrder img,#lsThumbs img {width:66px; height:66px; object-fit:cover;border-radius:7px}
 #lsProducts small,#lsOrder small,#lsChoices small {display:block;color:var(--text-muted);font-size:13px;margin-top:4px}
 #lsBuyer .ls-row,#lsPreview .ls-row,#lsSummary .ls-row,#lsChooser .ls-row,.ls-next {justify-content:space-between}
@@ -242,7 +241,7 @@
 @media(max-width:760px) {
  #listingWorkspace #lsGrid[data-stage], .ls-inputs {grid-template-columns:minmax(0,1fr);gap:14px}
  #lsCatalog {border:none;padding:0}
- #lsProducts {max-height:180px;overflow:auto}
+ #lsProducts {max-height:42vh;overflow:auto}
  #lsSteps {flex-wrap:nowrap;overflow:auto;gap:4px}
  #lsSteps button {white-space:nowrap;font-size:13px}
  .listing-mode .mode-switcher {max-width:100%;overflow-x:auto;flex-shrink:1}
@@ -272,4 +271,64 @@
   #lsSteps {flex-wrap:wrap}
   #lsSteps button {font-size:12px;padding:5px 7px}
   #lsGrid[data-stage=review] #lsPreviewImage img {max-height:32vh}
+}
+
+#lsCatalogScope, #lsCatalogFilter { max-width:100%; }
+#lsCatalogFilter { margin-left:6px; }
+#lsCatalogCount { margin-top:10px; }
+#lsProducts { padding:3px; }
+.ls-product-row { border-bottom:1px solid var(--border); padding:3px 0 8px; }
+#lsProducts .ls-product-row > a {
+  border:1px solid transparent;
+  border-radius:9px;
+  color:var(--text-main);
+  display:grid;
+  grid-template-columns:66px minmax(0,1fr);
+  align-items:start;
+  gap:10px;
+  padding:8px;
+  text-decoration:none;
+}
+#lsProducts .ls-product-row > a:hover, #lsProducts .ls-product-row > a[aria-current=true] {
+  border-color:var(--accent);
+  background:var(--glass-hover);
+}
+.ls-no-cover {
+  display:grid;
+  place-items:center;
+  min-height:66px;
+  text-align:center;
+  border-radius:7px;
+  background:var(--glass);
+}
+#listingWorkspace #lsProducts .text-btn, #listingWorkspace #lsMissingOffer .text-btn, #listingWorkspace #lsError .text-btn {
+  color:var(--accent);
+  text-decoration:underline;
+  text-underline-offset:3px;
+  text-align:left;
+}
+#lsProducts .ls-product-row > button { margin:1px 8px; }
+#lsMissingOffer { display:grid; justify-items:start; gap:2px; }
+#lsImageIssue:empty { display:none; }
+#lsGalleryLink select { display:block; width:100%; margin:4px 0 10px; }
+#lsConflictIntro, #lsGallerySelection, #lsLinkHint { margin:12px 0; }
+#lsConflictCompare { margin:10px 0; }
+.ls-conflict-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.ls-conflict-columns pre {
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  max-height:220px;
+  overflow:auto;
+  margin:4px 0;
+}
+@media(max-width:760px) {
+  #listingWorkspace .ls-toolbar {
+    position:sticky;
+    top:0;
+    z-index:4;
+    background:var(--bg-warm);
+  }
+  #listingWorkspace #lsSave { margin-left:auto; min-height:44px; }
+  #listingWorkspace #lsStatus { margin-left:0; }
+  .ls-conflict-columns { grid-template-columns:minmax(0,1fr); }
 }

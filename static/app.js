@@ -516,6 +516,7 @@ async function submitRename(evt) {
 // --- View Mode & Tool Navigation ---
 function setViewMode(mode, targetTool = null) {
   const isListing = mode === 'listing';
+  if (!isListing && state.viewMode === 'listing' && !listing.canLeave()) return;
   document.getElementById('modeBtnProducts').classList.remove('active');
   state.viewMode = mode;
   const isGallery = mode === 'gallery';
@@ -2110,8 +2111,16 @@ el.btnDownload.addEventListener('click', () => {
   await checkHealth();
   switchTool('generate');
   await refreshDatabaseLists();
-  const [view, step, draftId] = location.hash.slice(1).split('/');
-  if (['listing','products'].includes(view) && state.viewMode === 'editor') {
-    listing.open(false, view === 'products' ? 'photos' : ['copy','offer','review'].includes(step) ? step : 'facts', draftId);
-  }
+  if (state.viewMode === 'editor') openListingLocation();
 })();
+
+function openListingLocation() {
+  const [view, step, draftId] = location.hash.slice(1).split('/');
+  if (!['listing','products'].includes(view)) return;
+  const stage = view === 'products' ? 'photos' : ['copy','offer','review'].includes(step) ? step : 'facts';
+  return listing.open(false, stage, draftId);
+}
+
+window.addEventListener('hashchange', async event => {
+  if (await openListingLocation() === false) history.replaceState(null, '', event.oldURL);
+});

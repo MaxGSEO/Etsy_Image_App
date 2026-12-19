@@ -1,0 +1,101 @@
+--- a/static/index.html
++++ b/static/index.html
+@@ -8,7 +8,7 @@
+   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+   <link rel="stylesheet" href="/static/styles.css" />
+-  <link rel="stylesheet" href="/static/listing.css?v=builder-2" />
++  <link rel="stylesheet" href="/static/listing.css?v=catalog-1" />
+ </head>
+ <body>
+   <div class="ambient-bg"></div>
+@@ -596,14 +596,23 @@
+       <div id="lsGrid" data-stage="facts">
+         <aside id="lsCatalog">
+           <h2>Product Manager</h2>
+-          <input class="text-input" type="search" id="lsFind" placeholder="Search products or SKU" aria-label="Search products">
++          <input class="text-input" type="search" id="lsFind" placeholder="Search name, SKU or status" aria-label="Search products">
+           <div class="ls-row"><button id="lsCreate" class="ghost-btn">+ New product</button>
+-          <label><input type="checkbox" id="lsArchived"> Archived</label></div>
++          <label>View <select id="lsCatalogScope"><option value="stock">Products</option><option value="demo">Rehearsals</option>
++            <option value="archive">Archived</option></select></label></div>
++          <label>Status <select id="lsCatalogFilter"><option value="">All statuses</option><option value="facts">Incomplete facts</option>
++            <option value="images">Images to review</option><option value="offer">Incomplete offer</option><option value="copy">Incomplete copy</option>
++            <option value="review">Ready for review</option><option value="local">Local review complete</option>
++            <option value="private">Private draft</option><option value="reconcile">Needs reconciliation</option></select></label>
++          <p id="lsCatalogCount" role="status"></p>
+           <div id="lsProducts"></div>
++          <div class="ls-row" id="lsCatalogPages" hidden><button id="lsCatalogPrev" class="ghost-btn">Previous</button>
++            <button id="lsCatalogNext" class="ghost-btn">Next</button></div>
+         </aside>
+         <section id="lsBuyer">
+           <div class="ls-row"><h1 id="lsProductTitle"></h1><button id="lsArchive" class="text-btn">Archive</button></div>
+           <p id="lsProductInfo"></p>
++          <p id="lsImageIssue" role="status"></p>
+           <div class="ls-photo-layout">
+             <div><div id="lsHero"></div>
+             <label>Alt text <span id="lsAltCount"></span><textarea rows="2" maxlength="500" id="lsAlt"></textarea></label>
+@@ -647,8 +656,10 @@
+           <h1>Review &amp; draft</h1>
+           <p id="lsDestination"></p>
+           <div class="ls-row"><h2>Offer</h2><button data-step="offer" class="text-btn">Edit offer</button></div>
+-          <dl id="lsTerms"></dl><p id="lsCheckPhotos"></p><p id="lsMissingOffer"></p>
+-          <label><input type="checkbox" id="lsReviewed"> I reviewed the copy, contents and rights to these photos.</label>
++          <dl id="lsTerms"></dl><p id="lsCheckPhotos"></p>
++          <div id="lsMissingOffer"></div>
++          <p id="lsReviewChanges" role="status" hidden></p>
++          <label><input type="checkbox" id="lsReviewed"> I reviewed the confirmed facts, what ships, the copy and my rights to these photos.</label>
+           <div class="ls-next"><button id="lsPack" class="ghost-btn">Download ZIP</button>
+           <button id="lsRehearse" class="primary-btn">Simulate Etsy draft</button></div>
+           <button class="primary-btn" id="lsSendDraft" hidden>Create private Etsy draft</button>
+@@ -669,13 +680,14 @@
+             <label>Working name<input class="text-input" id="lsName" maxlength="140" placeholder="What are you selling?" /></label>
+             <label>SKU (optional)<input class="text-input" id="lsSku" maxlength="64" list="productIdDatalist" /></label>
+             <label>What ships?
+-              <select id="lsContents">
++              <select id="lsContents" aria-describedby="lsContentsHint">
+                 <option value="item">Standalone item</option>
+                 <option value="empty">Empty display case</option>
+                 <option value="assembled">Display with contents</option>
+                 <option value="unsure">To be confirmed</option>
+               </select>
+             </label>
++            <p id="lsContentsHint">Choose “To be confirmed” until you know what the buyer will receive.</p>
+             <label>Confirmed facts · Thai or English
+               <textarea id="lsFacts" rows="4" maxlength="4000" placeholder="Material, size, condition, included pieces…"></textarea>
+             </label>
+@@ -775,6 +787,24 @@
+           <details id="lsOffers"><summary>Ranked offers</summary><div></div></details>
+         </aside>
+       </div>
++      <dialog id="lsGalleryLink" aria-labelledby="lsGalleryLinkTitle">
++        <div class="ls-row"><h2 id="lsGalleryLinkTitle">Link gallery selection</h2>
++          <button id="lsLinkCancel" class="ghost-btn">Cancel</button></div>
++        <p id="lsGallerySelection"></p>
++        <label>Product <select id="lsLinkTarget"></select></label>
++        <p id="lsLinkHint"></p>
++        <button id="lsLinkApply" class="primary-btn" disabled>Continue</button>
++      </dialog>
++      <dialog id="lsConflict" aria-labelledby="lsConflictTitle">
++        <h2 id="lsConflictTitle">A newer version was saved</h2>
++        <p id="lsConflictIntro"></p>
++        <div id="lsConflictCompare"></div>
++        <div class="ls-row">
++          <button id="lsConflictKeep" class="ghost-btn">Keep editing here</button>
++          <button id="lsConflictCopy" class="ghost-btn">Save a separate copy</button>
++          <button id="lsConflictReload" class="primary-btn">Load newer version</button>
++        </div>
++      </dialog>
+       <dialog id="lsChooser" aria-label="Choose listing photos">
+         <div class="ls-row"><h2>Choose listing photos</h2><button class="primary-btn" id="lsDone">Done</button></div>
+         <p>Use only your own product images. Approve photos in Gallery &amp; Team.</p>
+@@ -894,7 +924,7 @@
+
+   <div id="toast" class="toast hidden"></div>
+
+-  <script src="/static/listing.js?v=builder-2"></script>
+-  <script src="/static/app.js?v=builder-2"></script>
++  <script src="/static/listing.js?v=catalog-1"></script>
++  <script src="/static/app.js?v=catalog-1"></script>
+ </body>
+ </html>

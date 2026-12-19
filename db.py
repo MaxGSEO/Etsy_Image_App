@@ -487,6 +487,17 @@ def rename_image_record(old_id: str, new_name_raw: str) -> Dict[str, Any]:
             conn.execute("UPDATE images SET id = ? WHERE id = ?", (new_id, old_id))
             conn.execute("UPDATE images SET root_id = ? WHERE root_id = ?", (new_id, old_id))
             conn.execute("UPDATE images SET parent_id = ? WHERE parent_id = ?", (new_id, old_id))
+            # Keep fact-sheet sources aligned with the foreign-key photo references.
+            conn.execute("""
+                UPDATE listing_versions AS v
+                SET body = json_set(v.body, '$.fact_sheet', (
+                    SELECT json_group_array(json(CASE WHEN json_extract(f.value, '$.image_id') = ?
+                        THEN json_set(f.value, '$.image_id', ?) ELSE f.value END))
+                    FROM json_each(v.body, '$.fact_sheet') AS f
+                ))
+                WHERE EXISTS (SELECT 1 FROM json_each(v.body, '$.fact_sheet') AS f
+                              WHERE json_extract(f.value, '$.image_id') = ?)
+            """, (old_id, new_id, old_id))
             conn.commit()
         except Exception:
             if new_path.exists() and not old_path.exists():
