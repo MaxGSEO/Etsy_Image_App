@@ -595,6 +595,23 @@ class ListingsTest(unittest.TestCase):
                 optimized=tags,sets={},winners={},scores={},votes=[])
             preserved=generate(tags=tags[:-1]+["unrequested"])
             self.assertEqual(preserved.json()["tags"],tags)
+            req["accepted_review"]["portfolio"]["scoring_version"]="V9"
+            choices.append(dict(choices[0],phrase="teak figure",family="specific"))
+            req["evidence"]["keywords"].append(dict(phrase="teak figure",checked_on=research.today()))
+            yes=ai.decisions.create.return_value
+            no=SimpleNamespace(answers={**yes.answers,"tag0":SimpleNamespace(choice="no")})
+            ai.decisions.create.side_effect=[no,yes]
+            fixed=generate()
+            self.assertEqual(fixed.json()["tags"],["teak figure",*tags[1:]])
+            self.assertTrue(fixed.json()["corrected"])
+            req["locked_tags"]=[tags[0]]
+            ai.decisions.create.side_effect=[no]
+            self.assertEqual(generate().status_code,409)
+            req.pop("locked_tags")
+            ai.decisions.create.side_effect=None
+            choices.pop()
+            req["evidence"]["keywords"].pop()
+            req["accepted_review"]["portfolio"]["scoring_version"]="V8"
             req["accepted_review"]["portfolio"]["optimized"]=tags[:-1]+["edited"]
             self.assertEqual(generate(tags=tags[:-1]+["unknown"]).status_code,409)
             req["accepted_review"]["portfolio"]["optimized"]=tags
@@ -1018,6 +1035,31 @@ class ListingsTest(unittest.TestCase):
         self.assertEqual(tool.call_args.kwargs["keywords"],["item"]+[f"item {n}" for n in range(19)])
         self.assertEqual(ev.keywords[1].intent,"Photo 1 · Shape")
         self.assertEqual(ev.ideas,req.ideas)
+
+    def test_reverse_focus(self):
+        import asyncio, research
+        tags = [f"elephant {i}" for i in range(13)]
+        ev = research.Evidence(source="eRank", keywords=[
+            research.Keyword(phrase="elephant statue",source="Seller seed"),
+            *[research.Keyword(phrase=t, searches="45", checked_on=research.today()) for t in tags]])
+        req = research.AdaptiveSearch(tags=tags,evidence=ev,reverse=True,scrapier=True)
+        plan = research.adaptive_plan(req)
+        self.assertEqual(plan.click_count,0)
+        item = dict(title="Elephant Statue", shop_name="Shop", listing_id="12", rating=4.8, review_count=90)
+        response = Mock()
+        response.json.return_value = {"data":{"listings":[dict(item,listing_id="13",review_count=3),
+                item,dict(item,title="Elephant digital statue",shop_name="Bad")]}}
+        with patch.dict("os.environ",SCRAPIER_API_KEY="test"), patch.object(research.httpx,"AsyncClient") as client, \
+                patch.object(research,"call",new=AsyncMock(return_value={"tags":["elephant decor"]})) as rpc:
+            client.return_value.__aenter__.return_value.get=AsyncMock(return_value=response)
+            asyncio.run(research.reverse_offers(None,req,plan))
+            rpc.assert_awaited_once_with(None,"get_listing_details",listing_id=12)
+            ev.adaptive=plan
+            self.assertEqual(ev.shop_counts,{"elephant decor":1})
+            self.assertIn("Scrapier",plan.note)
+            ev.adaptive=None
+            ev.keywords[1].clicks=ev.keywords[2].clicks="20"
+            self.assertIsNone(research.adaptive_plan(req))
 
     def test_adaptive_expansion(self):
         import asyncio, research

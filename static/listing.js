@@ -422,7 +422,10 @@ const listing = (() => {
       ' new phrases used</summary><p>Before expansion, ' + run.measured +
       '/13 tags had search estimates (including &lt; 20). ' +
       (run.demand_count == null ? '' : run.demand_count + '/13 reached 20 searches. ') +
-      'Related search · ' + escapeHtml([run.seed, run.secondary].filter(Boolean).join(' + ')) +
+      (run.click_count == null ? '' : run.click_count + '/13 reached 20 clicks. ') +
+      escapeHtml(run.note || '') + ' ' +
+      (run.competitors || []).map(o => escapeHtml(o.shop) + ' (' + o.tags.length + ' tags)').join(', ') +
+      ' Related search · ' + escapeHtml([run.seed, run.secondary].filter(Boolean).join(' + ')) +
       Object.entries(run.clusters || {}).map(([group,term]) =>
         ' · ' + escapeHtml(group) + ' — ' + escapeHtml(term)).join('') +
       ' · ' + escapeHtml(run.date) + '</p><ul>' + run.rows.map(r => '<li>' + escapeHtml(r.phrase) +
@@ -438,8 +441,8 @@ const listing = (() => {
     const list = [...choices].sort((a,b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
     const scored = list.filter(c => c.opportunity != null && selected.has(key(c.phrase))).length;
     return '<details class="ls-alternatives"><summary>Commercial opportunity · ' + scored + '/' + tags.length +
-      ' selected tags scored</summary><p>' + (version === 'V8' ?
-        'V8 · Up to 40 points for fit, 10 for searches, 22 for clicks, 18 for CTR and 10 for lower competition. Low or unknown clicks reduce the CTR weight. Generic queries and repeated concepts lose portfolio points. ' :
+      ' selected tags scored</summary><p>' + (['V8','V9'].includes(version) ?
+        escapeHtml(version) + ' · Up to 40 points for fit, 10 for searches, 22 for clicks, 18 for CTR and 10 for lower competition. Low or unknown clicks reduce the CTR weight. Generic queries and repeated concepts lose portfolio points. ' :
         'Earlier scoring · Up to 40 points for relevance, 20 for searches, 15 for clicks, 10 for CTR and 15 for lower competition. ') +
       'Missing signals earn no points. &lt; 20 is a low evidence tier. ' +
       'No score means both searches and clicks are missing. Scores do not predict sales.</p>' +
@@ -709,6 +712,7 @@ const listing = (() => {
         'Codex is missing. Open Studio on the computer with the signed-in ChatGPT eRank connector.') : catalog.erank ?
       'eRank configured. One search uses related terms, one batch, ranked results and up to five listing details.' :
       'eRank is not connected. Import a dossier or draft from seller facts with Gemini.';
+    $('ReverseOption').hidden = !catalog.scrapier;
     $('AutocompleteOption').hidden = !catalog.scrapier;
     $('Editorial').textContent = catalog.erank ? 'Final editorial review · ตรวจทาน' : 'Create or review from confirmed facts · สร้างหรือตรวจทานจากข้อมูลที่ยืนยันแล้ว';
     $('Research').hidden = !catalog.erank;
@@ -1696,7 +1700,7 @@ const listing = (() => {
         evidence.adaptive?.date !== new Date().toISOString().slice(0,10)) {
       progress('Checking search coverage and looking for additional eRank phrases…');
       try {
-        const extra = await api('/research', {tags: before.tags, evidence});
+        const extra = await api('/research', {tags: before.tags, evidence, reverse:true, scrapier:$('Reverse').checked});
         if (extra) {
           evidence.adaptive = extra;
           change();
@@ -1709,7 +1713,7 @@ const listing = (() => {
     progress('Reviewing the listing with Gemini…');
     const request = {...product, current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
-      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement'].includes(r.source)) && evidence.keywords.length < 60;
+      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement'].includes(r.source)) && evidence.keywords.length < 60;
     let result = await api('/generate', {...request, supplement: canExpand});
     if (result.needs_supplement) {
       progress('Fewer than 13 supported tag families. Finding additional searches from confirmed facts…');
@@ -1720,7 +1724,7 @@ const listing = (() => {
       if (alternatives.length) {
         progress('Checking ' + alternatives.length + ' additional phrases with eRank…');
         const rows = await api('/research', {tags:[], alternatives});
-        evidence.keywords.push(...rows.map(r => ({...r, source:'V8 supplement'})));
+        evidence.keywords.push(...rows.map(r => ({...r, source:'V9 supplement'})));
         change();
         render();
       }

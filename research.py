@@ -141,6 +141,9 @@ def shop_support(offers):
 
 
 class AdaptiveResult(BaseModel):
+    click_count: int | None = Field(default=None, ge=0, le=13)
+    competitors: list[Offer] = Field(default_factory=list, max_length=3)
+    note: str = ""
     clusters: dict[str, str] = Field(default_factory=dict, max_length=4)
     secondary: str = ""
     demand_count: int | None = Field(default=None, ge=0, le=13)
@@ -170,7 +173,7 @@ class Evidence(BaseModel):
     @computed_field
     @property
     def shop_counts(self) -> dict[str, int]:
-        return shop_support(self.offers)
+        return shop_support(self.offers + (self.adaptive.competitors if self.adaptive else []))
 
     def measurements(self, *, fresh=False):
         return {phrase_key(r.phrase):r for r in [
@@ -178,6 +181,8 @@ class Evidence(BaseModel):
 
 
 class AdaptiveSearch(BaseModel):
+    reverse: bool = False
+    scrapier: bool = False
     tags: list[Tag] = Field(min_length=13, max_length=13)
     evidence: Evidence
     model_config = {"extra": "forbid"}
@@ -201,7 +206,8 @@ def adaptive_plan(req):
         raise HTTPException(409, "Check 13 distinct tags with current eRank data first.")
     measured = sum(bool(demand_level(rows[t].searches)) for t in tags)
     demand_count = sum(demand_level(rows[t].searches) == 2 for t in tags)
-    if (measured >= 7 and demand_count >= 3) or (e.adaptive and e.adaptive.date == today()):
+    clicks = sum(demand_level(rows[t].clicks) == 2 for t in tags)
+    if (measured >= 7 and demand_count >= 3 and (not req.reverse or clicks >= 2)) or (e.adaptive and e.adaptive.date == today()):
         return None
     # Broaden the seller seed to its best-supported product word across the current tags.
     seed = next((phrase_key(r.phrase) for r in e.keywords if r.source == "Seller seed"), "")
@@ -219,8 +225,69 @@ def adaptive_plan(req):
         pairs = [t for t in tags if anchor in t.split() and len(t.split()) == 2
                  and not weak.intersection(t.split()) and t != seed and not re.search(r"\d", t)]
         secondary = max(pairs, key=lambda t:demand_level(rows[t].searches), default="")
-    return AdaptiveResult(seed=anchor, secondary=secondary, measured=measured,
+    if req.reverse and clicks < 2:
+        # Favor the subject over a generic product noun and reserve quota for the bulk check.
+        nouns = weak | {"statue","figurine","figure","sculpture","wood","wooden","mini","small","tabletop"}
+        anchor = max((w for w in words if w not in nouns), key=counts.get, default=anchor)
+        secondary = ""
+    return AdaptiveResult(click_count=clicks, seed=anchor, secondary=secondary, measured=measured,
                           demand_count=demand_count, date=today())
+
+
+async def reverse_offers(session, req, result):
+    evidence = req.evidence
+    seed = next((phrase_key(r.phrase) for r in evidence.keywords if r.source == "Seller seed"), result.seed)
+    items = []
+    provider = "eRank"
+    if req.scrapier:
+        try:
+            async with httpx.AsyncClient(timeout=18) as client:
+                res = await client.get("https://api.scrapier.io/api/v2/etsy-search-by-keyword/",
+                    headers={"X-API-Key": os.environ["SCRAPIER_API_KEY"]},
+                    params={"queries": seed, "enable_fallback": "false"})
+                res.raise_for_status()
+                data = res.json()["data"]
+                items = data.get("formatted", data).get("listings") or []
+                if items:
+                    provider = "Scrapier"
+        except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
+            result.note = "Scrapier unavailable. Using eRank. "
+    if not items:
+        items = (await call(session, "list_keyword_top_listings", keyword=seed, country="usa", limit=15))["listings"]
+
+    def number(x):
+        try:
+            return float(x or 0)
+        except (ValueError, TypeError):
+            return 0
+
+    def priority(item):
+        # Review counts and ratings are ranking signals only, never inferred sales.
+        return (len(offer_words(seed) & offer_words(item["title"])),
+                number(item.get("rating")) >= 4, number(item.get("review_count")),
+                -number(item.get("position") or item.get("rank") or 999))
+
+    subject = offer_words(seed) - {"statue","figurine","figure","sculpture","wood","wooden","tabletop","display"}
+    valid = [i for i in items if isinstance(i, dict) and isinstance(i.get("title"), str)
+             and not offer_exclusion(seed, i["title"], evidence.ideas)
+             and (not subject or subject & offer_words(i["title"]))]
+    shops = set()
+    for item in sorted(valid, key=priority, reverse=True):
+        shop = phrase_key(item.get("shop_name") or "")
+        key = str(item.get("listing_id", ""))
+        if not shop or shop in shops or not re.fullmatch("[1-9][0-9]{0,15}", key):
+            continue
+        shops.add(shop)
+        try:
+            details = await call(session, "get_listing_details", listing_id=int(key))
+            tags = [t for t in (details.get("tags") or []) if isinstance(t, str) and 0 < len(t) <= 20]
+            result.competitors.append(Offer(listing_id=int(key), shop=shop, title=item["title"],
+                query=f"{provider} · {seed}", price=str(item.get("price") or "Unknown"), tags=tags[:30]))
+        except Exception:
+            result.note += "Competitor details unavailable. "
+        if len(shops) == 3:
+            break
+    result.note += f"{provider} · {len(result.competitors)} comparable shops."
 
 
 async def expand_keywords(session, req, result):
@@ -232,10 +299,16 @@ async def expand_keywords(session, req, result):
     for idea in e.ideas:
         if idea.cluster:
             groups.setdefault(idea.cluster, []).append(phrase_key(idea.phrase))
-    support = e.shop_counts
+    focused = req.reverse and result.click_count is not None and result.click_count < 2
+    if focused:
+        try:
+            await reverse_offers(session, req, result)
+        except Exception:
+            result.note += "Competitor search unavailable. Using related keywords."
+    support = shop_support(e.offers + result.competitors)
     for group in ("Product", "Subject", "Use", "Detail"):
         options = [t for t in groups.get(group, []) if t not in anchors and re.fullmatch("[a-z][a-z '&-]*", t)]
-        if not options or len(result.clusters) >= 2:
+        if focused or not options or len(result.clusters) >= 2:
             continue
         def strength(t):
             row = e.measurements().get(t)
@@ -264,9 +337,9 @@ async def expand_keywords(session, req, result):
         level = demand_level(metric(item or {}, "avg_searches"))
         votes = support.get(term, 0)
         if not fallback and (not roots & tokens or (tokens - vocabulary and
-                (len(tokens - vocabulary) > 1 or votes < 2))):
+                (len(tokens - vocabulary) > 1 or votes < (1 if focused else 2)))):
             return
-        score = (level == 2, votes >= 2, len(tokens & roots), level, bool(item), not fallback, votes)
+        score = (demand_level(metric(item or {}, "avg_clicks")) == 2, level == 2, votes >= 2, len(tokens & roots), level, bool(item), not fallback, votes)
         if term not in ranking or score > ranking[term]:
             ranking[term] = score
             # Use the closest discovery phrase, with query provenance as a tie breaker.
@@ -298,7 +371,7 @@ async def expand_keywords(session, req, result):
         if labels[term] in groups:
             leaders.setdefault(labels[term], term)
     chosen = list(dict.fromkeys([*leaders.values(), *ordered]))[:BATCH_SIZE]
-    sources = {term:"eRank adaptive" for term in chosen}
+    sources = {term:("Competitor tag" if term in support else "eRank adaptive") for term in chosen}
     if sources:
         result.rows = await keyword_rows(session, sources)
         for row in result.rows:

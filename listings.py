@@ -701,7 +701,7 @@ def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=
     best = max(values, key=values.get)
     optimized, points, nodes, complete = optimize_tags(
         by_tag, rows, allowed, support, sets[best], req.locked_tags, intents)
-    comparison = dict(scoring_version="V8", optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
+    comparison = dict(scoring_version="V9", optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
     if len(sets) == 1:
         chosen = "Optimizer" if req.optimize else "Original"
         proposal.tags = optimized if req.optimize else sets["Original"]
@@ -805,6 +805,34 @@ def editorial_candidates(req):
     if req.evidence.needs_review or req.evidence.source != "eRank" or len(candidates) < 13:
         raise HTTPException(409, "Run Check tags & review first. At least 13 eligible checked phrases are needed.")
     return candidates
+
+
+def repair_disputed_tags(req, candidates, rows, disputed):
+    """Change only rejected slots. Repeat normal validation on the repaired proposal."""
+    key = research.phrase_key
+    tags = [key(t) for t in req.current.tags]
+    denied = set(disputed) & set(tags)
+    if not denied or denied.intersection(map(key, req.locked_tags)):
+        raise HTTPException(409, "Check disputed or locked tags in Keyword Manager. Draft unchanged.")
+    support = req.evidence.shop_counts
+    required = {candidates[t].intent for t in tags if t in candidates}
+    for index, tag in enumerate(tags):
+        if tag not in denied:
+            continue
+        options = []
+        for term, choice in candidates.items():
+            if term in tags or term in denied or rows[term].checked_on != research.today():
+                continue
+            trial = tags[:index] + [term] + tags[index+1:]
+            if not set(trial) <= candidates.keys():
+                continue
+            selected = [candidates[t] for t in trial]
+            if required <= {c.intent for c in selected} and len(select_intents(selected, set(trial))) == 13:
+                options.append((choice.fit == "Seller", portfolio_value(trial, candidates, rows, support), term))
+        if not options:
+            raise HTTPException(409, "No verified replacement preserves all intents. Draft unchanged.")
+        tags[index] = max(options)[2]
+    return tags
 
 
 def check_editorial_claims(client, result, facts):
@@ -922,11 +950,11 @@ Return all fields. When target is one field, revise that field and leave the oth
             raise HTTPException(409, "Confirm the product facts before final editing.")
         measured_review = req.accepted_review is not None
         portfolio = req.accepted_review.portfolio if measured_review else None
-        # Protect an unchanged V8 selection through copy edits. Only an evidence
+        # Protect an unchanged hybrid selection through copy edits. Only an evidence
         # rejection of a tag allows the repair pass to propose replacements.
         disputed = str((correction or {}).get("issue", "")).removeprefix(
             "Check seller evidence for ").removesuffix(". Draft unchanged.").split(", ")
-        preserve_selection = (portfolio and portfolio.scoring_version == "V8"
+        preserve_selection = (portfolio and portfolio.scoring_version in {"V8", "V9"}
             and portfolio.selected == "Optimizer" and len(req.current.tags) == 13
             and set(req.current.tags) == set(portfolio.optimized)
             and not set(req.current.tags).intersection(disputed))
@@ -969,7 +997,7 @@ word orders and unsupported claims. No search metrics are available. Never imply
 Summarize edits for the seller. Keep private questions in questions only.
 """
         elif preserve_selection:
-            prompt += """The seller accepted the V8 optimized portfolio. Copy all 13 current
+            prompt += """The seller accepted the optimized portfolio. Copy all 13 current
 tags exactly and edit only the title and sections. Each physical claim must be explicitly
 supported by cited facts. Do not infer packaging or quantities from singular nouns.
 """
@@ -1098,8 +1126,9 @@ These phrases are research candidates only. Do not include them in the public li
             support = req.evidence.shop_counts
             ordered = sorted((t for t in rows if t in allowed),
                              key=lambda t:(t in protected,
+                                           research.demand_level(rows[t].clicks) == 2 and not research.saturated(rows[t]),
                                            research.demand_level(rows[t].searches) == 2 and not research.saturated(rows[t]),
-                                           rows[t].source in {"V5 supplement", "V6 supplement", "V7 supplement", "V8 supplement"},
+                                           rows[t].source in {"V5 supplement", "V6 supplement", "V7 supplement", "V8 supplement", "V9 supplement"},
                                            support.get(t, 0) >= 2, research.demand_level(rows[t].searches),
                                            not research.saturated(rows[t]), t in fresh_terms), reverse=True)
             allowed = set(ordered[:60])
@@ -1248,8 +1277,14 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             checked_sections(proposal, req.facts)
             checked_sections(ModularDescription(sections=[DescriptionSection(section="Opening",
                 text=proposal.title, sources=proposal.title_sources)],questions=[]),req.facts)
+            replacements = []
             if preserve_selection:
                 proposal.tags = list(req.current.tags)
+            elif (portfolio and portfolio.scoring_version == "V9" and correction
+                  and str(correction.get("issue", "")).startswith("Check seller evidence for ")
+                  and set(disputed).intersection(req.current.tags)):
+                proposal.tags = repair_disputed_tags(req, candidates, rows, disputed)
+                replacements = [f"{old} → {new}" for old,new in zip(req.current.tags, proposal.tags) if old != new]
             tags = [research.phrase_key(t) for t in proposal.tags]
             if not {research.phrase_key(t) for t in req.locked_tags} <= set(tags):
                 raise HTTPException(409, "Keep every locked tag or review its evidence in Keyword Manager.")
@@ -1271,7 +1306,8 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             fields = Copy(title=proposal.title, tags=tags, description=proposal.render())
             check_editorial_claims(client, proposal, req.facts)
             if correction:
-                proposal.summary = "Automatically corrected and rechecked. " + proposal.summary
+                proposal.summary = ("Automatically corrected and rechecked. " +
+                                    (", ".join(replacements) if replacements else proposal.summary))[:2000]
             return {"corrected": bool(correction), **proposal.model_dump(), **fields.model_dump(), "explanations":[]}
         except ValidationError as exc:
             if correction:
