@@ -59,6 +59,9 @@ class Keyword(BaseModel):
 
 
 class Offer(BaseModel):
+    # Transient research preview fields are kept out of seller draft serialization.
+    research_image: str | None = Field(default=None, exclude=True)
+    research_reviews: int | None = Field(default=None, exclude=True)
     exclusion: str = Field(default="", max_length=160)
     listing_id: int = Field(gt=0)
     shop: str
@@ -843,6 +846,9 @@ async def collect(session, req):
             continue
         row = {**details, **item}
         evidence.offers.append(Offer(
+            research_image=next((row[name] for name in ("image_url", "url_570xN", "thumbnail_url")
+                                 if isinstance(row.get(name), str) and row[name].startswith("https://")), None),
+            research_reviews=row["review_count"] if type(row.get("review_count")) is int else None,
             listing_id=key, exclusion=exclusion(row), title=row.get("title") or "Untitled", shop=row.get("shop_name") or "Unknown",
             price=f"{row.get('price', 'Unknown')} {row.get('currency_code') or ''}".strip(),
             query=f"{origins[key]} · #{item['rank']}" if item else "Supplied listing", tags=details.get("tags") or []))

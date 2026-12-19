@@ -52,16 +52,13 @@ class PodTest(unittest.TestCase):
         cls.stack.enter_context(patch.object(socket.socket, "connect", guarded_connect))
         cls.stack.enter_context(patch("socket.getaddrinfo", side_effect=AssertionError("DNS forbidden")))
         import app
-        from pod import library, routes
-        library.init()
-        app.app.include_router(routes.router)
         cls.app = app
         cls.client = cls.stack.enter_context(TestClient(app.app))
         cls.addClassCleanup(gc.collect)
 
     def setUp(self):
         with closing(self.app.db.get_conn()) as conn, conn:
-            for table in ("pod_curation", "pod_handoffs", "pod_artwork", "pod_decisions", "pod_concepts", "pod_scans"):
+            for table in ("pod_searches", "pod_opportunities", "pod_curation", "pod_handoffs", "pod_artwork", "pod_decisions", "pod_concepts", "pod_scans"):
                 conn.execute(f"DELETE FROM {table}")
 
     def replay(self, name):
@@ -179,6 +176,75 @@ class PodTest(unittest.TestCase):
         self.assertTrue(approved["production_reviewed"])
         self.assertEqual([event["decision"] for event in approved["history"]],
                          ["saved", "rejected", "saved", "approved"])
+
+    def test_keyword_selection_reopen_and_concept_scope(self):
+        self.assertTrue(self.client.get("/api/health").json()["pod_enabled"])
+        self.assertIn('id="podWorkspace"', self.client.get("/").text)
+        self.value(self.import_scan("garden"))
+        self.value(self.import_scan("overlap"))
+        result = self.value(self.client.post(BASE + "/explore", json=dict(keyword="gardening shirt")))
+        self.assertEqual(len(result["products"]), 4)
+        selection = dict(search_id=result["search_id"], listings=["100004"], buyer_group="Gardeners",
+                         theme="Gardening", test="Compare the selected designs")
+        self.assertEqual(self.client.post(BASE + "/opportunities", json=selection).status_code, 422)
+        selection["listings"] = ["100001", "100002"]
+        opportunity = self.value(self.client.post(BASE + "/opportunities", json=selection))
+        self.assertEqual(opportunity["shops"], 1)
+        self.assertEqual(self.value(self.client.post(BASE + "/opportunities", json=selection)), opportunity)
+        self.assertIn(opportunity, self.value(self.client.get(BASE + "/opportunities"))["items"])
+        self.assertEqual(self.value(self.client.get(BASE + "/explore/" + result["search_id"])), result)
+        ideas = self.value(self.client.post(BASE + "/concepts", json=dict(
+            theme="Gardening", buyer_group="Gardeners", target_blank="T-shirt", placement="Front",
+            source_opportunity=opportunity["opportunity_id"])))
+        self.assertEqual(ideas[0]["snapshot_ids"], [opportunity["opportunity_id"]])
+
+    def test_erank_search_retains_evidence_offline(self):
+        import research
+        evidence = research.Evidence(source="eRank", date="2026-12-19", keywords=[
+            research.Keyword(phrase="winter mug", searches="< 20", clicks="0")],
+            offers=[research.Offer(listing_id=25123, title="Winter mug", shop="Snow", query="winter mug",
+                                   price="17.75 USD", research_reviews=0,
+                                   research_image="https://i.etsystatic.com/fixture.jpg")])
+        with patch.object(research, "research", return_value=evidence) as call:
+            search = dict(keyword="winter mug", product_type="Mug")
+            result = self.value(self.client.post(BASE + "/explore", json=dict(search, source="erank")))
+            cached = self.value(self.client.post(BASE + "/explore", json=search))
+            call.assert_awaited_once()
+        self.assertEqual(cached["products"], result["products"])
+        self.assertEqual(cached["metrics"][0]["raw_searches"], "< 20")
+        item, = cached["products"]
+        self.assertEqual(item["reviews"]["count"], 0)
+        self.assertEqual(item["image"], "https://i.etsystatic.com/fixture.jpg")
+        self.assertEqual(item["signals"]["Season"], ["winter"])
+        reviewed = self.value(self.client.post(BASE + "/artwork-review", data={
+            "search_id": cached["search_id"], "remote_id": "25123", "mode": "text-free"}))
+        self.assertEqual(reviewed["products"][0]["annotations"][0]["source"], "artwork_text_free")
+        self.assertNotEqual(reviewed["search_id"], cached["search_id"])
+
+    def test_ocr_research_digest_and_original_review(self):
+        search = self.value(self.client.post(BASE + "/explore", json={
+            "keyword": "gardening shirt", "source": "example"}))
+        with patch("pod.ocr.read", return_value="Roots at dawn"):
+            result = self.value(self.client.post(BASE + "/artwork-review",
+                data=dict(search_id=search["search_id"], remote_id="100001", mode="ocr"),
+                files={"artwork": ("local.png", png(), "image/png")}))
+        row = next(item for item in result["products"] if item["remote_id"] == "100001")
+        self.assertEqual(row["annotations"][-1]["strength"], "uncertain")
+        self.assertEqual(row["annotations"][-1]["text"], "Roots at dawn")
+        self.assertEqual(self.value(self.client.get(BASE + "/explore/" + search["search_id"])), search)
+        _, design, _ = self.concepts()
+        self.assertEqual(self.upload(self.path(design), png()).status_code, 422)
+
+    def test_studio_draft_keyword_search(self):
+        key = str(uuid.uuid4())
+        body = dict(name="Winter", fields=dict(title="", tags=[], description=""),
+                    evidence=dict(source="eRank", date="2026-12-19", keywords=[dict(phrase="winter shirt")],
+                                  offers=[dict(listing_id=4367, title="Winter tee", shop="Snow",
+                                               price="15 USD", query="winter shirt")]))
+        self.value(self.client.put("/api/listings/" + key, json=body))
+        data = self.value(self.client.post(BASE + "/explore", json={"keyword": "winter shirt"}))
+        self.assertEqual(data["products"][0]["remote_id"], "4367")
+        self.assertEqual(data["products"][0]["sources"], ["listing-" + key + "-1"])
 
     def test_known_research_bytes_cannot_become_artwork(self):
         _, selected, _ = self.concepts()

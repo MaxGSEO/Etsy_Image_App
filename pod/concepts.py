@@ -102,6 +102,8 @@ def generate(request):
         _, observations = load_library(conn)
         evidence = [row for row in observations if normalize(row["theme"]) == normalize(request.theme)
                     and row["included"] and not row["hidden"] and row["review"] != "rejected"]
+        if request.source_opportunity and request.source_opportunity.startswith("opp-"):
+            evidence = [row for row in evidence if row["snapshot_id"] == request.source_opportunity]
         if not evidence:
             raise HTTPException(422, "Choose a theme with visible, included research observations.")
         concepts = []

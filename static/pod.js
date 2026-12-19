@@ -1,3 +1,4 @@
+const podLab = (() => {
 'use strict';
 
 const get = id => document.getElementById(id);
@@ -23,6 +24,7 @@ function options(node, entries, current) {
 function notice(text, failed = false) {
   get('notice').textContent = text;
   get('notice').dataset.error = failed;
+  if (failed) get('notice').scrollIntoView({block: 'nearest'});
 }
 
 async function request(path, method = 'GET', body = undefined, download = false) {
@@ -154,6 +156,8 @@ async function refreshBoard() {
       element('p', item.seasons.join(', '), 'meta'));
     const choose = element('button', 'Develop concepts');
     choose.onclick = () => {
+      showPanel('concepts');
+      get('ideate').elements.source_opportunity.value = '';
       theme.value = item.theme;
       get('ideate').elements.buyer_group.focus();
     };
@@ -231,8 +235,8 @@ async function openVersion(value) {
   const transfers = get('handoffs');
   transfers.replaceChildren();
   for (const transfer of concept.handoffs) {
-    const link = element('a', 'Open Studio and select SKU ' + transfer.production.sku_plan);
-    link.href = '/';
+    const link = element('a', 'Open Studio draft for ' + transfer.production.sku_plan);
+    link.href = '#listing/facts/' + transfer.id;
     const row = element('p', '');
     row.append(link, document.createTextNode(' \u00b7 Draft ID ' + transfer.id));
     transfers.append(row);
@@ -335,4 +339,288 @@ bind('prepare', async (data, button) => {
   return 'Studio simulation draft saved. Draft ID ' + saved.id + '.';
 });
 
-Promise.all([refreshBoard(), refreshConcepts()]).catch(error => notice(error.message, true));
+let results;
+let erankEnabled = false;
+let loaded = false;
+const searchForm = get('podSearch');
+const saveForm = get('podSave');
+const chosen = new Set();
+
+function showPanel(name) {
+  for (const tab of document.querySelectorAll('#podWorkspace [data-panel]')) {
+    const active = tab.dataset.panel === name;
+    get(tab.dataset.panel).hidden = !active;
+    tab.setAttribute('aria-pressed', String(active));
+  }
+  get('podWorkspace').scrollTop = 0;
+}
+
+for (const tab of document.querySelectorAll('#podWorkspace [data-panel]')) {
+  tab.onclick = () => {
+    notice('');
+    showPanel(tab.dataset.panel);
+  };
+}
+
+function action(label, run) {
+  const button = element('button', label);
+  button.type = 'button';
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await run();
+    } catch (error) {
+      notice(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return button;
+}
+
+function updateSource() {
+  const source = searchForm.elements.source.value;
+  const live = source === 'erank';
+  const demo = source === 'example';
+  searchForm.querySelector('button').textContent = live ? 'Search eRank' : 'Search';
+  searchForm.querySelector('button').disabled = live && !erankEnabled;
+  if (live || demo) searchForm.elements.market.value = 'US';
+  searchForm.elements.market.readOnly = live || demo;
+  if (live) {
+    get('sourceHint').textContent = erankEnabled
+      ? 'Uses your connected US eRank quota for keyword metrics and up to five listing details.'
+      : 'Connect eRank in Listing to run a new US search. Saved research is available offline.';
+  } else {
+    get('sourceHint').textContent = demo ? 'Synthetic example for testing the workflow.'
+      : 'Search saved eRank listings, market snapshots and POD scans by keyword or tag.';
+  }
+}
+
+function analysis() {
+  const rows = results.products.filter(row => chosen.has(row.remote_id));
+  const shops = new Set(rows.map(row => row.offer.shop?.toLowerCase()).filter(Boolean));
+  const panel = get('podAnalysis');
+  panel.replaceChildren(element('p', rows.length + ' products across ' + shops.size + ' shops'));
+  saveForm.querySelector('button').disabled = !rows.length;
+  if (!rows.length) {
+    panel.append(element('p', 'Select relevant products to compare their wording and save a test.', 'meta'));
+    return;
+  }
+  const groups = new Map();
+  for (const row of rows) {
+    const artwork = row.annotations.filter(item => item.source === 'artwork_ocr').map(item => item.text);
+    for (const [kind, values] of [['Artwork', artwork], ['Tag', row.tags], ...Object.entries(row.signals)]) {
+      for (const value of new Set(values.map(text => text.trim().toLowerCase()))) {
+        const key = kind + ' / ' + value;
+        const group = groups.get(key) || {kind, value, count: 0};
+        group.count++;
+        groups.set(key, group);
+      }
+    }
+  }
+  const artFree = rows.filter(row => row.annotations.some(item => item.source === 'artwork_text_free'));
+  if (artFree.length) panel.append(element('p', 'Text-free artwork on ' + artFree.length + ' products'));
+  if (groups.size) panel.append(element('p', 'Select a signal to fill the theme or buyer group', 'meta'));
+  for (const group of [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 10)) {
+    const button = action(group.kind + ' / ' + group.value + ' (' + group.count + ')', () => {
+      const target = group.kind === 'Audience' ? 'buyer_group' : 'theme';
+      saveForm.elements[target].value = group.value;
+    });
+    button.className = 'pod-tag';
+    panel.append(button);
+  }
+}
+
+function artworkTools(row) {
+  const details = element('details', '');
+  details.append(element('summary', 'Review artwork'));
+  const file = element('input', '');
+  file.type = 'file';
+  file.accept = 'image/png,image/jpeg,image/webp';
+  file.setAttribute('aria-label', 'Local research image');
+  const transcript = element('input', '');
+  transcript.placeholder = 'Visible artwork wording';
+  transcript.setAttribute('aria-label', transcript.placeholder);
+  transcript.maxLength = 200;
+  const previous = row.annotations.find(item => item.source === 'artwork_ocr');
+  transcript.value = previous?.text || '';
+  const submit = async mode => {
+    const current = results.search_id;
+    const form = new FormData();
+    form.set('search_id', current);
+    form.set('remote_id', row.remote_id);
+    form.set('mode', mode);
+    if (mode === 'ocr') {
+      let image = file.files[0];
+      if (!image && row.image) {
+        try {
+          const response = await fetch(row.image, {credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error'});
+          if (!response.ok) throw new Error();
+          image = await response.blob();
+        } catch {
+          throw new Error('This preview cannot be read. Choose a local research image or enter its wording.');
+        }
+      }
+      if (!image) throw new Error('Choose a research image first.');
+      if (image.size > 8 * 1024 * 1024) throw new Error('Choose an image under 8 MiB.');
+      form.set('artwork', image, 'research-image');
+    }
+    form.set('transcript', transcript.value);
+    const updated = await request('/artwork-review', 'POST', form);
+    if (current !== results.search_id) throw new Error('Search changed. Review this product again.');
+    renderResults(updated);
+    notice('Artwork observation updated. Save the selection to keep it with an opportunity.');
+  };
+  details.append(file, action(row.image ? 'Read preview or file' : 'Read image locally', () => submit('ocr')), transcript,
+    action('Confirm wording', () => submit('transcript')), action('Mark text-free', () => submit('text-free')));
+  return details;
+}
+
+function productCard(row) {
+  const card = element('article', '');
+  const offer = row.offer;
+  const label = element('label', '', 'check');
+  const check = element('input', '');
+  check.type = 'checkbox';
+  check.checked = chosen.has(row.remote_id);
+  check.disabled = row.excluded;
+  check.onchange = () => {
+    if (check.checked && chosen.size >= 30) {
+      check.checked = false;
+      notice('Select up to 30 products for each opportunity.', true);
+      return;
+    }
+    if (check.checked) chosen.add(row.remote_id);
+    else chosen.delete(row.remote_id);
+    analysis();
+  };
+  label.append(check, document.createTextNode(offer.shop || 'Shop unavailable'));
+  const amount = typeof offer.price === 'object' ? offer.price?.amount : offer.price;
+  const price = amount == null ? 'Price unavailable' : [amount, offer.currency].filter(Boolean).join(' ');
+  const count = row.reviews?.count ?? row.reviews?.review_count;
+  card.append(label, element('h3', offer.title || 'Etsy ' + row.remote_id),
+    element('p', [price, row.product_type, count == null ? 'Reviews unavailable' : count + ' reviews'].join(' / ')),
+    element('p', row.date ? row.date.slice(0, 10) : 'Date unavailable', 'meta'));
+  if (row.image && results.query.source !== 'example') {
+    const img = element('img', '');
+    img.referrerPolicy = 'no-referrer';
+    img.alt = 'Research preview for ' + row.remote_id;
+    img.loading = 'lazy';
+    img.src = row.image;
+    card.append(img);
+  }
+  if (results.query.source !== 'example') {
+    const link = element('a', 'View Etsy listing');
+    link.href = 'https://www.etsy.com/listing/' + row.remote_id;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    card.append(link);
+  }
+  for (const item of row.annotations.filter(item => item.source.startsWith('artwork_'))) {
+    card.append(element('p', item.text ? 'Artwork (' + item.strength + ') / ' + item.text : 'Text-free artwork'));
+  }
+  const hints = Object.values(row.signals).flat();
+  if (hints.length) card.append(element('p', 'Inferred / ' + [...new Set(hints)].join(', '), 'meta'));
+  if (row.tags.length) card.append(element('p', row.tags.join(', '), 'meta'));
+  if (row.excluded) card.append(element('p', 'Excluded / ' + (offer.reason || 'Digital file')));
+  else card.append(artworkTools(row));
+  const sources = element('details', '');
+  sources.append(element('summary', 'Evidence'), element('p', row.sources.join(', '), 'meta'));
+  card.append(sources);
+  return card;
+}
+
+function renderResults(data) {
+  results = data;
+  const info = get('podMetrics');
+  info.replaceChildren(element('h3', data.query.keyword + ' / ' + data.products.length + ' matching products'));
+  if (!data.products.length) info.append(element('p', 'Try fewer words, another product type or a different research source.'));
+  for (const item of data.metrics) {
+    info.append(element('p', [item.source, item.observed_date, 'Searches ' + (item.raw_searches ?? 'Unknown'),
+      'Clicks ' + (item.raw_clicks ?? 'Unknown'), 'Competition ' + (item.raw_competition ?? 'Unknown')].filter(Boolean).join(' / ')));
+  }
+  for (const warning of data.warnings) info.append(element('p', warning, 'meta'));
+  get('searchResult').hidden = false;
+  get('startSearch').hidden = data.products.length > 0;
+  get('podProducts').replaceChildren(...data.products.map(productCard));
+  analysis();
+}
+
+function opportunityCard(item) {
+  const card = element('article', '');
+  card.append(element('h3', item.theme), element('p', item.buyer_group), element('p', item.test),
+    element('p', [item.query.keyword, item.query.source, item.products + ' products', item.shops + ' shops'].join(' / '), 'meta'));
+  const actions = element('div', '', 'actions');
+  actions.append(action('Review sample', async () => {
+    const data = await request('/explore/' + item.search_id);
+    for (const [key, value] of Object.entries(item.query)) searchForm.elements[key].value = value;
+    updateSource();
+    chosen.clear();
+    item.listings.forEach(key => chosen.add(key));
+    for (const key of ['theme', 'buyer_group', 'test']) saveForm.elements[key].value = item[key];
+    renderResults(data);
+    showPanel('explore');
+  }), action('Develop concepts', async () => {
+    get('filters').reset();
+    await refreshBoard();
+    const form = get('ideate').elements;
+    const match = [...form.theme.options].find(option => option.value.toLowerCase() === item.theme.toLowerCase());
+    form.theme.value = match?.value || '';
+    form.buyer_group.value = item.buyer_group;
+    form.source_opportunity.value = item.opportunity_id;
+    form.target_blank.value = item.query.product_type === 'All' ? '' : item.query.product_type;
+    showPanel('concepts');
+    form.target_blank.focus();
+  }));
+  card.append(actions);
+  return card;
+}
+
+async function refreshSaved() {
+  const data = await request('/opportunities');
+  erankEnabled = data.erank;
+  updateSource();
+  get('podSaved').replaceChildren(...data.items.map(opportunityCard));
+  if (!data.items.length) get('podSaved').append(element('p', 'Select comparable products in Explore to save your first opportunity.'));
+}
+
+get('ideate').elements.theme.onchange = () => {
+  get('ideate').elements.source_opportunity.value = '';
+};
+searchForm.elements.source.onchange = updateSource;
+get('tryGarden').onclick = () => {
+  searchForm.reset();
+  searchForm.elements.keyword.value = 'gardening shirt';
+  searchForm.elements.source.value = 'example';
+  updateSource();
+  searchForm.requestSubmit();
+};
+bind('podSearch', async data => {
+  notice('Searching...');
+  get('searchResult').hidden = true;
+  const response = await request('/explore', 'POST', data);
+  chosen.clear();
+  saveForm.reset();
+  saveForm.elements.theme.value = data.keyword;
+  renderResults(response);
+  return 'Search complete.';
+});
+bind('podSave', async data => {
+  await request('/opportunities', 'POST', {...data, listings: [...chosen], search_id: results.search_id});
+  await Promise.all([refreshSaved(), refreshBoard()]);
+  showPanel('saved');
+  return 'Opportunity saved.';
+});
+
+return {
+  async open() {
+    if (!loaded) showPanel('explore');
+    try {
+      await Promise.all([refreshSaved(), refreshBoard(), refreshConcepts()]);
+      loaded = true;
+    } catch (error) {
+      notice(error.message, true);
+    }
+  },
+};
+})();

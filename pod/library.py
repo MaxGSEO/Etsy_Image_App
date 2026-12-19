@@ -143,6 +143,8 @@ def is_included(offer):
 def init():
     with closing(db.get_conn()) as conn, conn:
         conn.executescript("""
+            CREATE TABLE IF NOT EXISTS pod_searches (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS pod_opportunities (id TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pod_scans (
                 id TEXT PRIMARY KEY, body TEXT NOT NULL
             );
@@ -181,15 +183,18 @@ def transaction():
 
 
 def store_scan(scan):
-    data = scan.model_dump(mode="json")
-    body = canonical(data)
-    key = scan.snapshot.snapshot_id
     with transaction() as conn:
-        row = conn.execute("SELECT body FROM pod_scans WHERE id=?", (key,)).fetchone()
-        if row and row["body"] != body:
-            raise HTTPException(409, "Snapshot IDs are immutable. Capture a new observation with a new ID.")
-        if not row:
-            conn.execute("INSERT INTO pod_scans VALUES (?,?)", (key, body))
+        return insert_scan(conn, scan)
+
+
+def insert_scan(conn, scan):
+    key = scan.snapshot.snapshot_id
+    body = canonical(scan.model_dump(mode="json"))
+    row = conn.execute("SELECT body FROM pod_scans WHERE id=?", (key,)).fetchone()
+    if row and row["body"] != body:
+        raise HTTPException(409, "Snapshot IDs are immutable. Capture a new observation with a new ID.")
+    if not row:
+        conn.execute("INSERT INTO pod_scans VALUES (?,?)", (key, body))
     return {"snapshot_id": key, "created": row is None}
 
 

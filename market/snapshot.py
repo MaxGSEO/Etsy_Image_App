@@ -79,6 +79,8 @@ def legacy_offer(offer, date):
     money = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?) ([A-Z]{3})", offer.price)
     return {
         "listing_id": offer.listing_id,
+        "image_urls": [offer.research_image] if offer.research_image else None,
+        "review_evidence": {"count": offer.research_reviews} if offer.research_reviews is not None else None,
         "title": offer.title if offer.title != "Untitled" else None,
         "shop": offer.shop if offer.shop != "Unknown" else None,
         "url": f"https://www.etsy.com/listing/{offer.listing_id}",
