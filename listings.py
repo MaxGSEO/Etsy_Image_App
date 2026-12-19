@@ -115,6 +115,7 @@ class IntentChoice(BaseModel):
 
 
 class PortfolioReview(BaseModel):
+    scoring_version: str = "V7"
     optimized: list[research.Tag] = Field(default_factory=list, max_length=13)
     optimized_value: float | None = None
     search_complete: bool = False
@@ -258,7 +259,7 @@ class Draft(Product):
 
 
 class WriteRequest(Product):
-    optimize: bool = False
+    optimize: bool = True
     supplement: bool = False
     pipeline: Literal["default", "hydrogen"] = "default"
     current: Copy
@@ -330,7 +331,9 @@ def commercial_opportunity(item, row):
         fit -= 5
     if generic_competition(item, row):
         fit -= 25
-    return round(fit + 20*(searches or 0) + 15*(clicks or 0) + 10*(ctr or 0) + 15*room)
+    # A high CTR on a very small sample cannot carry a broad query on its own.
+    engagement = (ctr or 0) * (1 if research.demand_level(row.clicks) == 2 else .35)
+    return round(fit + 10*(searches or 0) + 22*(clicks or 0) + 18*engagement + 10*room)
 
 
 def generic_competition(item, row):
@@ -340,21 +343,60 @@ def generic_competition(item, row):
             "her", "him", "housewarming", "idea", "ideas", "unique", "decoration", "office"})
 
 
+# Semantic aliases affect the overlap penalty only. Exact measurements and
+# eligibility remain independent (e.g. statue and statuette may both have demand).
+SEMANTIC_ALIASES = {
+    "statuette":"figure", "figurine":"figure", "sculpture":"figure", "statue":"figure",
+    "ganesh":"ganesha", "ganapati":"ganesha", "ganpati":"ganesha", "murti":"figure",
+    "wooden":"wood", "collectible":"collector", "collectable":"collector",
+    "miniature":"small", "mini":"small", "tiny":"small", "decoration":"decor",
+    "accent":"decor", "present":"gift", "ornamental":"decor", "hanging":"hang",
+}
+GENERAL_TERMS = set(("animal wildlife home house room office studio shelf desk tabletop table wall "
+                     "living art decor display piece object item small unique gift idea him her lover "
+                     "collector keepsake souvenir figure ornament decorative spiritual religious "
+                     "housewarming birthday music bookshelf handmade wooden wood stand").split())
+
+
+def semantic_terms(tag):
+    return {SEMANTIC_ALIASES.get(w,w) for w in research.offer_words(tag)}
+
+
+def overlap_cost(left, right, left_row=None, right_row=None):
+    if not left or not right:
+        return 0
+    shared = len(left & right)
+    if left == right:
+        # Two distinct queries can earn a place even when their meanings coincide.
+        proven = all(r is not None and research.demand_level(r.clicks) == 2 for r in (left_row, right_row))
+        return 24 if proven else 40
+    return 25 * shared / len(left | right) + (9 if shared == min(len(left),len(right)) else 0)
+
+
+def specificity_penalty(item):
+    tokens = semantic_terms(item.phrase)
+    generic = not (tokens - GENERAL_TERMS)
+    if generic:
+        return 22 if item.fit == "Use" or item.decision == "Broad" else 13
+    return 5 if item.fit == "Use" and item.decision == "Broad" else 0
+
+
 def marginal_value(item, row, overlap, shops):
     # Ranking points, not estimated visits. A repeated intent earns no extra coverage bonus.
     evidence = research.demand_level(row.searches)
     fit = 16 if item.fit == "Seller" else 10 if item.fit == "Photo" else 5
     opportunity = item.opportunity if item.opportunity is not None else fit
-    return (opportunity + fit + (18 if evidence == 2 else 4 if evidence else 0)
-            + min(shops, 3) * 2 - 25 * overlap - (18 if generic_competition(item, row) else 0))
+    demand = 9 if evidence == 2 else 0
+    return (opportunity + fit + demand + min(shops, 3) * 2 - overlap
+            - specificity_penalty(item) - (18 if generic_competition(item, row) else 0))
 
 
 def portfolio_value(tags, by_tag, rows, support):
     """Order-independent score. Discount the nearest overlapping phrase for every slot."""
-    words = {t:research.offer_words(t) for t in tags}
+    words = {t:semantic_terms(t) for t in tags}
     score = 12 * len({by_tag[t].intent for t in tags})
     for t in tags:
-        overlap = max((len(words[t] & s) / max(1,len(words[t] | s))
+        overlap = max((overlap_cost(words[t], s, rows[t], rows[other])
                        for other,s in words.items() if other != t), default=0)
         score += marginal_value(by_tag[t], rows[t], overlap, support.get(t, 0))
     return round(score, 2)
@@ -369,7 +411,7 @@ def signature(phrase):
 
 
 def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, limit=30000):
-    """Branch and bound for the existing V6 score, seeded by the best complete portfolio."""
+    """Branch and bound for the portfolio score, seeded by the best complete portfolio."""
     key = research.phrase_key
     pool = {t:c for t,c in by_tag.items() if t in allowed and c.fit in {"Seller","Photo","Use"}
             and c.decision != "Skip" and key(c.family) and signature(t)}
@@ -377,8 +419,8 @@ def optimize_tags(by_tag, rows, allowed, support, incumbent, locked, required, l
     covered = set().union(*(s for s in sig.values() if len(s)>1))
     pins = list(dict.fromkeys(key(t) for t in locked))
     families = {t:key(c.family) for t,c in pool.items()}
-    words = {t:research.offer_words(t) for t in pool}
-    costs = {a:{b:25 * len(words[a] & words[b]) / max(1,len(words[a] | words[b]))
+    words = {t:semantic_terms(t) for t in pool}
+    costs = {a:{b:overlap_cost(words[a], words[b], rows[a], rows[b])
                 for b in pool if b != a} for a in pool}
     base = {t:marginal_value(c, rows[t], 0, support.get(t,0)) for t,c in pool.items()}
     best = list(incumbent)
@@ -448,8 +490,8 @@ def select_intents(choices, allowed, rows=None, strategy="Original", locked=(), 
             return item.decision in {"Core", "Detail"}, level == 2, item.decision == "Core"
         if strategy == "Marginal":
             tag = research.phrase_key(item.phrase)
-            sig = signature(tag)
-            overlap = max((len(sig & s) / max(1,len(sig | s)) for s in seen), default=0)
+            terms = semantic_terms(tag)
+            overlap = max((overlap_cost(terms, semantic_terms(t), rows[tag], rows[t]) for t in selected), default=0)
             return marginal_value(item, rows[tag], overlap, (support or {}).get(tag, 0))
         if first or strategy == "Original":
             return 0
@@ -659,7 +701,7 @@ def review_portfolio(client, req, photos, proposal, rows, allowed, *, recovered=
     best = max(values, key=values.get)
     optimized, points, nodes, complete = optimize_tags(
         by_tag, rows, allowed, support, sets[best], req.locked_tags, intents)
-    comparison = dict(optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
+    comparison = dict(scoring_version="V8", optimized=optimized, optimized_value=points, search_complete=complete, nodes=nodes)
     if len(sets) == 1:
         chosen = "Optimizer" if req.optimize else "Original"
         proposal.tags = optimized if req.optimize else sets["Original"]
@@ -1043,7 +1085,7 @@ These phrases are research candidates only. Do not include them in the public li
             ordered = sorted((t for t in rows if t in allowed),
                              key=lambda t:(t in protected,
                                            research.demand_level(rows[t].searches) == 2 and not research.saturated(rows[t]),
-                                           rows[t].source in {"V5 supplement", "V6 supplement", "V7 supplement"},
+                                           rows[t].source in {"V5 supplement", "V6 supplement", "V7 supplement", "V8 supplement"},
                                            support.get(t, 0) >= 2, research.demand_level(rows[t].searches),
                                            not research.saturated(rows[t]), t in fresh_terms), reverse=True)
             allowed = set(ordered[:60])

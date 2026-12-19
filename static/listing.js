@@ -431,15 +431,17 @@ const listing = (() => {
         (used.has(key(r.phrase)) ? ' · Used' : '') + '</li>').join('') + '</ul></details>';
   }
 
-  function opportunityTable(choices, tags) {
+  function opportunityTable(choices, tags, version) {
     if (!choices?.some(c => c.opportunity != null)) return '';
     const selected = new Set(tags.map(key));
     const rows = keywordMap();
     const list = [...choices].sort((a,b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
     const scored = list.filter(c => c.opportunity != null && selected.has(key(c.phrase))).length;
     return '<details class="ls-alternatives"><summary>Commercial opportunity · ' + scored + '/' + tags.length +
-      ' selected tags scored</summary><p>Up to 40 points for relevance, 20 for searches, 15 for clicks, ' +
-      '10 for CTR and 15 for lower competition. Missing signals earn no points. &lt; 20 is a low evidence tier. ' +
+      ' selected tags scored</summary><p>' + (version === 'V8' ?
+        'V8 · Up to 40 points for fit, 10 for searches, 22 for clicks, 18 for CTR and 10 for lower competition. Low or unknown clicks reduce the CTR weight. Generic queries and repeated concepts lose portfolio points. ' :
+        'Earlier scoring · Up to 40 points for relevance, 20 for searches, 15 for clicks, 10 for CTR and 15 for lower competition. ') +
+      'Missing signals earn no points. &lt; 20 is a low evidence tier. ' +
       'No score means both searches and clicks are missing. Scores do not predict sales.</p>' +
       '<ul>' + list.map(c => {
         const row = rows.get(key(c.phrase));
@@ -1579,7 +1581,7 @@ const listing = (() => {
       escapeHtml(idea.detail) + '</p></li>').join('') + '</ul></details>' : '';
     if (opened && discovery.firstChild) discovery.firstChild.open = true;
     const intentsOpen = [...$('Intents').querySelectorAll('details')].map(d => d.open);
-    $('Intents').innerHTML = opportunityTable(acceptedReview?.choices, copy.tags) +
+    $('Intents').innerHTML = opportunityTable(acceptedReview?.choices, copy.tags, acceptedReview?.portfolio?.scoring_version) +
       adaptiveTable(copy.tags) + historyTable(copy.tags) + portfolioTable(acceptedReview?.portfolio, !!acceptedReview?.title_sources?.length) +
       intentTable(acceptedReview?.choices, copy.tags, acceptedReview?.photo_count);
     $('Intents').querySelectorAll('details').forEach((d,i) => d.open = !!intentsOpen[i]);
@@ -1707,7 +1709,7 @@ const listing = (() => {
     progress('Reviewing the listing with Gemini…');
     const request = {...product, current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
-      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement'].includes(r.source)) && evidence.keywords.length < 60;
+      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement'].includes(r.source)) && evidence.keywords.length < 60;
     let result = await api('/generate', {...request, supplement: canExpand});
     if (result.needs_supplement) {
       progress('Fewer than 13 supported tag families. Finding additional searches from confirmed facts…');
@@ -1718,7 +1720,7 @@ const listing = (() => {
       if (alternatives.length) {
         progress('Checking ' + alternatives.length + ' additional phrases with eRank…');
         const rows = await api('/research', {tags:[], alternatives});
-        evidence.keywords.push(...rows.map(r => ({...r, source:'V7 supplement'})));
+        evidence.keywords.push(...rows.map(r => ({...r, source:'V8 supplement'})));
         change();
         render();
       }
@@ -1735,7 +1737,7 @@ const listing = (() => {
       (added.length ? '<p>Added · ' + escapeHtml(added.join(', ')) + '</p>' : '') +
       (removed.length ? '<p>Removed · ' + escapeHtml(removed.join(', ')) + '</p>' : '') +
       (!added.length && !removed.length ? '<p>All initial tags retained.</p>' : '') +
-      opportunityTable(result.choices, result.tags) + adaptiveTable(result.tags) + historyTable(result.tags) + portfolioTable(result.portfolio) +
+      opportunityTable(result.choices, result.tags, result.portfolio?.scoring_version) + adaptiveTable(result.tags) + historyTable(result.tags) + portfolioTable(result.portfolio) +
       intentTable(result.choices, result.tags, result.photo_count) + alternativeTable(result.tags) +
       '<details><summary>Initial draft</summary><div>' + escapeHtml(formatCopy(before)) + '</div></details>';
     return result;

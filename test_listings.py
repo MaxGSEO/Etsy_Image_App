@@ -742,7 +742,7 @@ class ListingsTest(unittest.TestCase):
         choices = [listings.IntentChoice(phrase=t,family=t,fit="Seller",intent="Product",
                         decision="Core",reason="Test") for t in terms]
         ev = research.Evidence(source="eRank",keywords=list(rows.values()),previous_sets=[terms[1:]])
-        req = listings.WriteRequest(name="Object",current=self.fields,evidence=ev)
+        req = listings.WriteRequest(name="Object",current=self.fields,evidence=ev,optimize=False)
         ai = Mock()
         def choose(**kw):
             answers={}
@@ -812,6 +812,29 @@ class ListingsTest(unittest.TestCase):
             evidence["keywords"][12]["checked_on"]="2000-01-01"
             self.assertEqual(self.client.post("/api/listings/generate",json=req).status_code,409)
             self.assertEqual(writer.call_count,1)
+
+    def test_v8_semantic_cost_and_specificity(self):
+        import listings as l, research as r
+        a,b,c = map(l.semantic_terms,["animal sculpture","animal statue","elephant figurine"])
+        self.assertGreater(l.overlap_cost(a,b),l.overlap_cost(a,c))
+        hit = r.Keyword(phrase="elephant statue",clicks="38")
+        self.assertLess(l.overlap_cost(a,b,hit,hit),l.overlap_cost(a,b))
+        choice=l.IntentChoice(phrase="animal sculpture",family="sculpture",fit="Seller",
+                              decision="Core",intent="Product",reason="ok")
+        self.assertGreater(l.specificity_penalty(choice),
+                           l.specificity_penalty(choice.model_copy(update={"phrase":"elephant sculpture"})))
+        self.assertTrue(l.WriteRequest(name="Art",current=self.fields).optimize)
+        self.assertEqual(l.PortfolioReview(sets={},winners={},scores={},votes=[]).scoring_version,"V7")
+
+    def test_v8_clicks_beat_unengaged_volume(self):
+        import listings as l, research as r
+        c=l.IntentChoice(phrase="wood elephant",family="elephant",fit="Seller",
+                         decision="Core",intent="Product",reason="ok")
+        strong=r.Keyword(phrase=c.phrase,searches="49",clicks="40",ctr="82%")
+        weak=r.Keyword(phrase=c.phrase,searches="900",clicks="9",ctr="1%")
+        self.assertGreater(l.commercial_opportunity(c,strong),l.commercial_opportunity(c,weak))
+        self.assertLess(l.commercial_opportunity(c,strong.model_copy(update={"clicks":"1","ctr":"100%"})),
+                        l.commercial_opportunity(c,strong))
 
     def test_commercial_opportunity(self):
         import listings, research
@@ -1174,7 +1197,7 @@ class ListingsTest(unittest.TestCase):
             return SimpleNamespace(answers=answers)
         ai.decisions.create.side_effect=choose
         proposal=SimpleNamespace(choices=choices,tags=terms[:13])
-        req=listings.WriteRequest(name="Object",current=self.fields,evidence=ev)
+        req=listings.WriteRequest(name="Object",current=self.fields,evidence=ev,optimize=False)
         listings.review_portfolio(ai,req,[],proposal,ev.measurements(),set(terms)-{terms[-2]})
         self.assertEqual(proposal.portfolio.winners["Overall"],"Previous")
         self.assertIn("Earlier revised",proposal.portfolio.sets)
