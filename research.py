@@ -94,6 +94,8 @@ def offer_exclusion(seed, title, ideas):
         if actual & group and not target & group:
             return "Different format or use: " + sorted(actual & group)[0]
     if {"frame","framed"} & target and "display" in target:
+        if {"photo", "frame"} <= actual and "photo" not in target:
+            return "Photo frame rather than a display of figures"
         # A display of figures is different from a print, photo holder or flat frame.
         figures = {"figurine","figure","statue","sculpture","idol","murti"}
         if not (
@@ -619,6 +621,14 @@ async def keyword_quota(session):
     return result
 
 
+def demand_anchor(seed, ideas):
+    """Find the recurring product noun or subject in the original seed."""
+    words = offer_words(seed) - {"set", "decor", "home", "gift", "display", "stand", "wood", "tabletop"}
+    counts = Counter(word for idea in ideas for word in offer_words(idea.phrase)
+                     if word in words and len(word) >= 3)
+    return max(sorted(counts), key=counts.get, default="")
+
+
 def reverse_demand(seed, related, ideas):
     """Rank observed demand before buyer-copy generation. Bulk checks remain authoritative."""
     anchors = offer_words(seed) - {"decor", "stand", "home", "gift", "display", "set", "wood", "tabletop"}
@@ -670,17 +680,16 @@ async def collect(session, req):
     reverse = reverse_demand(seed, related.get("keywords", []), evidence.ideas)
     if len(reverse) < 3 and evidence.ideas:
         # One broader query can surface measured language absent from a long-tail seed.
-        product = [phrase_key(i.phrase) for i in evidence.ideas if i.cluster in {"Product","Subject"}]
-        options = [t for t in product if t != seed and len(t) < len(seed) and offer_words(seed) & offer_words(t)]
-        if options:
-            anchor = max(options, key=lambda t:(len(offer_words(seed) & offer_words(t)), -len(t)))
+        anchor = demand_anchor(seed, evidence.ideas)
+        if anchor and anchor != seed:
             try:
                 broader = await call(session, "list_related_keywords", keyword=anchor, limit=200, country="usa")
                 reverse = reverse_demand(seed, related.get("keywords", []) + broader.get("keywords", []), evidence.ideas)
             except (ValueError, KeyError, RuntimeError):
                 evidence.warnings.append("Broader demand search unavailable. Using seed results.")
-    for term in reverse[:8]:
-        sources.setdefault(term, "Reverse demand")
+    reverse = [term for term in reverse if term not in sources][:8]
+    for term in reverse:
+        sources[term] = "Reverse demand"
     for item in related.get("keywords", [])[:12]:
         sources.setdefault(item["keyword"].strip().lower(), "eRank related")
     if req.autocomplete:
@@ -764,6 +773,9 @@ async def collect(session, req):
     except (ValueError, KeyError):
         evidence.keywords = [Keyword(phrase=t, source=sources[t]) for t in terms]
         evidence.warnings.append("Keyword metrics unavailable. Search volume remains unknown.")
+    for row in evidence.keywords:
+        if row.source == "Reverse demand":
+            row.intent = "Discovered from related searches with 20+ searches. Use the exact bulk check for selection."
     for row, idea in zip(evidence.keywords[1:], evidence.ideas):
         row.intent = (f"Photo {idea.photo} · " if idea.photo else "Seller facts · ") + idea.detail
     evidence.keywords[0].intent = f"{len(items)} ranked results checked across {len({i['shop_name'] for i in items.values()})} shops. Review the sample for fit."

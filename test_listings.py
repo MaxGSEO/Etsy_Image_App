@@ -715,6 +715,9 @@ class ListingsTest(unittest.TestCase):
         result = research.reverse_demand("teak elephant figurine",items,[])
         self.assertEqual(set(result),{"elephant statuette","elephant decor"})
         self.assertTrue(research.offer_exclusion("framed ganesha display","Ganesha photo frame",[]))
+        self.assertTrue(research.offer_exclusion("framed ganesha display","Ganesh photo frame, Ganesha statue",[]))
+        ideas = [SimpleNamespace(phrase=t) for t in ["standing ganesha","ganesha figure","three heads"]]
+        self.assertEqual(research.demand_anchor("standing ganesha statue",ideas),"ganesha")
         self.assertTrue(research.offer_exclusion("tabletop gong","Gong or double bell stand",[]))
         self.assertFalse(research.offer_exclusion("framed ganesha display","Ganesha shadow box",[]))
 
