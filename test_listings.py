@@ -253,6 +253,40 @@ class ListingsTest(unittest.TestCase):
             with self.assertRaises(l.HTTPException):
                 l.editor_options(req,["tags"],{"options":[{"tags":altered}]})
 
+    def test_editor_openrouter_transport_and_no_fallback(self):
+        import listings as l
+        import httpx
+        req = dict(name="Teak elephant", facts="Teak elephant", current=self.fields, editor={},
+                   target="copy", action="Rewrite", pipeline="hydrogen")
+        output = {"options":[{"title":"Teak Elephant","description":"An elephant."}],"questions":[]}
+        with patch.dict(os.environ, LISTING_PROVIDER="openrouter", OPENROUTER_API_KEY="test-only"), \
+                patch.object(self.app, "get_genai_client") as direct, patch.object(l.httpx, "post") as send:
+            call = lambda: self.client.post("/api/listings/generate",json=req)
+            send.return_value = httpx.Response(200,json={"choices":[{"finish_reason":"stop",
+                "message":{"content":json.dumps(output)}}]})
+            result = call()
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.headers["X-Listing-Provider"],"openrouter")
+            self.assertEqual(result.json()["options"][0]["tags"],self.fields["tags"])
+            payload = send.call_args.kwargs["json"]
+            self.assertEqual(payload["model"],"google/gemini-4-hydrogen")
+            self.assertEqual(payload["response_format"]["type"],"json_schema")
+            self.assertNotIn("test-only",json.dumps(payload))
+            l.writer_text(l.WriteRequest.model_validate(req),None,
+                          [{"type":"image","mime_type":"image/jpeg","data":"abcd"}],{})
+            self.assertEqual(send.call_args.kwargs["json"]["messages"][0]["content"][0]["image_url"]["url"],
+                             "data:image/jpeg;base64,abcd")
+            for status, expected in [(402,402),(429,429),(401,502),(200,502)]:
+                send.return_value = httpx.Response(status,json={"error":"private-message"})
+                res = call()
+                self.assertEqual(res.status_code,expected)
+                self.assertNotIn("private-message",res.text)
+                self.assertNotIn("AI Studio",res.text)
+            os.environ["OPENROUTER_API_KEY"] = ""
+            self.assertEqual(call().status_code,503)
+            self.assertEqual(send.call_count,6)
+            direct.assert_not_called()
+
     def test_access(self):
         with patch.dict(os.environ, APP_PASSWORD="test"):
             self.assertEqual(self.client.get("/api/listings").status_code, 401)

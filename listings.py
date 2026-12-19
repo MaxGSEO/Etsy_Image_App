@@ -1,6 +1,7 @@
 """Listing drafts and clean copy. Research data stays separate from seller facts."""
 
 from contextlib import closing
+import httpx
 import hashlib
 import zipfile
 import csv
@@ -1178,6 +1179,55 @@ def editor_options(req, edited, raw):
     return dict(options=options, labels=labels, warnings=warnings[:10], questions=raw.get("questions", [])[:10])
 
 
+def listing_provider():
+    provider = os.getenv("LISTING_PROVIDER", "google").strip().lower()
+    if provider not in {"openrouter", "google"}:
+        raise HTTPException(503, "Check the listing provider configuration.")
+    return provider
+
+
+def writer_text(req, client, parts, schema):
+    model = "gemini-4-hydrogen" if req.pipeline == "hydrogen" else os.getenv("LISTING_MODEL", "gemini-3.8-flash")
+    if listing_provider() == "google":
+        return client.interactions.create(
+            model=model, input=parts,
+            response_format={"type":"text", "mime_type":"application/json", "schema":schema},
+        ).output_text
+    token = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not token:
+        raise HTTPException(503, "Configure the OpenRouter key for listing generation.")
+    content = [p if p["type"] == "text" else {
+        "type":"image_url", "image_url":{"url":f"data:{p['mime_type']};base64,{p['data']}"}
+    } for p in parts]
+    model = model if "/" in model else "google/" + model
+    payload = {
+        "model":model, "messages":[{"role":"user", "content":content}],
+        "provider":{"require_parameters":True},
+        "response_format":{"type":"json_schema", "json_schema":{
+            "name":"listing", "strict":True, "schema":schema}},
+    }
+    try:
+        response = httpx.post("https://openrouter.ai/api/v1/chat/completions", json=payload,
+            headers={"Authorization":"Bearer " + token}, timeout=150 if req.pipeline == "hydrogen" else 90)
+    except httpx.RequestError:
+        raise HTTPException(502, "OpenRouter request interrupted. Draft unchanged.") from None
+    if not response.is_success:
+        status = response.status_code
+        reason = {401:"Check the OpenRouter key.", 402:"Check OpenRouter credits.",
+                  429:"OpenRouter usage limit reached."}.get(status, "OpenRouter declined the writer request.")
+        raise HTTPException(status if status in (402,429) else 502, reason + " Draft unchanged.")
+    try:
+        data = response.json()
+        choice = data["choices"][0]
+        text = choice["message"]["content"]
+        if (data.get("error") or choice.get("finish_reason") != "stop"
+                or not isinstance(text, str) or not text.strip()):
+            raise ValueError
+        return text
+    except (ValueError, KeyError, TypeError, IndexError):
+        raise HTTPException(502, "Incomplete OpenRouter response. Draft unchanged.") from None
+
+
 def write_copy(req, client, *, correction=None, recovering=False):
     # Keep unreviewed observations and rejected values out of every writer and decision request.
     original_request = req
@@ -1610,23 +1660,18 @@ allowed_tags. When empty, return choices: [] and still check the copy and photo 
 """
     parts.append({"type": "text", "text": prompt + json.dumps(data, ensure_ascii=False)})
     try:
-        result = client.interactions.create(
-            model="gemini-4-hydrogen" if req.pipeline == "hydrogen" else os.getenv("LISTING_MODEL", "gemini-3.8-flash"),
-            input=parts,
-            response_format={"type": "text", "mime_type": "application/json",
-                             "schema": schema},
-        )
+        output = writer_text(req, client, parts, schema)
         if editing:
-            return editor_options(req, edited, json.loads(result.output_text))
+            return editor_options(req, edited, json.loads(output))
         if text_only:
-            raw = json.loads(result.output_text)
+            raw = json.loads(output)
             proposal = Proposal.model_validate({**req.current.model_dump(), **{k:raw[k] for k in edited},
                                                 "questions":raw["questions"], "explanations":[]})
         elif req.target == "review":
-            raw = json.loads(result.output_text)
+            raw = json.loads(output)
             proposal = schema_type.model_validate({**raw, "tags": [], "explanations": [], "portfolio": None})
         else:
-            proposal = schema_type.model_validate_json(result.output_text)
+            proposal = schema_type.model_validate_json(output)
     except ValidationError as exc:
         if req.target == "editorial" and not correction:
             errors = [dict(field=e["loc"], problem=e["type"]) for e in exc.errors()[:8]]
@@ -1915,7 +1960,7 @@ def index():
             WHERE v.revision=(SELECT MAX(revision) FROM listing_versions WHERE id=v.id)
             ORDER BY v.saved_at DESC, v.rowid DESC
         """, (os.getenv("ETSY_SHOP_ID", ""),)).fetchall()
-    return {"drafts": [catalog_row(r, available) for r in rows], **research.status()}
+    return {"drafts": [catalog_row(r, available) for r in rows], "writer":listing_provider(), **research.status()}
 
 
 @router.get("/{listing_id}")

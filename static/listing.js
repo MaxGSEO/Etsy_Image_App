@@ -757,7 +757,8 @@ const listing = (() => {
     $('Review').querySelector('ul').innerHTML = questions.map(q => '<li>' + escapeHtml(q) + '</li>').join('');
     $('Review').querySelector('summary').textContent = 'Before publishing · ' + questions.length;
     $('Source').textContent = (evidence.keywords.length ? 'Uses saved evidence. ' : '') +
-      'Writing uses the Gemini API. Only include photos you want to send.';
+      (catalog.writer === 'openrouter' ? 'Writing uses Gemini via OpenRouter. Decision 2 uses Google directly. ' :
+        'Writing uses the Gemini API. ') + 'Only include photos you want to send.';
     $('Write').textContent = evidence.keywords.length ? 'Draft with saved research' : 'Draft from facts';
     $('Meta').textContent = 'Etsy US · English  /  ' + evidence.source +
       (evidence.date ? ' · ' + evidence.date : '') + (stale ? ' · Check research against edited facts' : '');

@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -1283,9 +1283,13 @@ if POD_ENABLED:
 
 
 @app.post("/api/listings/generate")
-def generate_listing(req: listings.DiscoveryRequest | listings.EditorialRequest | listings.WriteRequest):
+def generate_listing(req: listings.DiscoveryRequest | listings.EditorialRequest | listings.WriteRequest, response: Response):
     timeout = 150_000 if req.pipeline == "hydrogen" else 90_000
-    return listings.write_copy(req, get_genai_client(api_version="v1", timeout_ms=timeout))
+    provider = listings.listing_provider()
+    response.headers["X-Listing-Provider"] = provider
+    needs_decisions = req.target == "editorial" or (req.target == "review" and req.pipeline == "hydrogen")
+    client = get_genai_client(api_version="v1", timeout_ms=timeout) if provider == "google" or needs_decisions else None
+    return listings.write_copy(req, client)
 
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
