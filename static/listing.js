@@ -474,6 +474,16 @@ const listing = (() => {
     const {sets, scores, votes, winners} = portfolio;
     const rows = keywordMap();
     const original = sets.Original;
+    const option = portfolio.optimized || [];
+    const comparison = option.length ? '<p>' + (portfolio.recovered ? 'Recovered using verified history. ' : '') +
+      (winners.Overall ? 'Decision 2 · ' + escapeHtml(winners.Overall) + ' (' +
+      portfolio.values[winners.Overall].toFixed(1) + ' pts). ' : 'Only one distinct proposal. ') +
+      'Highest score on the same sets · ' + Math.max(...Object.values(portfolio.values)).toFixed(1) +
+      ' pts. Optimizer · ' + portfolio.optimized_value.toFixed(1) + ' pts (' +
+      (portfolio.search_complete ? 'optimal for this score' : 'search limit reached') + ').</p>' +
+      '<p><strong>Optimizer' + (portfolio.selected === 'Optimizer' ? ' · Selected' : '') +
+      '</strong><br>' + escapeHtml(option.join(', ')) + '</p>' : '';
+    if (!winners.Overall) return '<details><summary>Tag portfolio</summary>' + comparison + '</details>';
     const items = Object.entries(sets).map(([name, tags]) => {
       const added = tags.filter(t => !original.includes(t));
       const removed = original.filter(t => !tags.includes(t));
@@ -486,8 +496,7 @@ const listing = (() => {
         '<br>Removed · ' + escapeHtml(removed.join(', ')) : escapeHtml(tags.join(', '))) + '</p></li>';
     }).join('');
     return '<details><summary>Tag portfolio · Decision 2' + (historical ? ' · Before editing' : '') + '</summary>' +
-      (portfolio.selected ? '<p>Decision 2 preferred ' + escapeHtml(winners.Overall) +
-        '. V6 selected ' + escapeHtml(portfolio.selected) +
+      comparison + (portfolio.selected ? '<p>Selected · ' + escapeHtml(portfolio.selected) +
         '. Points reflect fit, demand, opportunity, shop support and distinct intents, discounted for overlap. ' +
         (portfolio.baseline ? 'The strongest eligible historical set is the minimum score.' :
           'No unchanged historical set qualified.') + '</p>' : '') +
@@ -1696,9 +1705,9 @@ const listing = (() => {
       }
     }
     progress('Reviewing the listing with Gemini…');
-    const request = {...product, current: before, target: 'review', use_photos: $('UsePhotos').checked};
+    const request = {...product, current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
-      !evidence.keywords.some(r => ['V5 supplement','V6 supplement'].includes(r.source)) && evidence.keywords.length < 60;
+      !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement'].includes(r.source)) && evidence.keywords.length < 60;
     let result = await api('/generate', {...request, supplement: canExpand});
     if (result.needs_supplement) {
       progress('Fewer than 13 supported tag families. Finding additional searches from confirmed facts…');
@@ -1709,13 +1718,13 @@ const listing = (() => {
       if (alternatives.length) {
         progress('Checking ' + alternatives.length + ' additional phrases with eRank…');
         const rows = await api('/research', {tags:[], alternatives});
-        evidence.keywords.push(...rows.map(r => ({...r, source:'V6 supplement'})));
+        evidence.keywords.push(...rows.map(r => ({...r, source:'V7 supplement'})));
         change();
         render();
       }
       progress('Rechecking the expanded portfolio against confirmed facts…');
       result = await api('/generate', {...request, use_photos:false, supplement:false});
-      result.summary = ('V6 checked ' + alternatives.length + ' extra phrases. ' + result.summary).slice(0,2000);
+      result.summary = ('Checked ' + alternatives.length + ' extra phrases. ' + result.summary).slice(0,2000);
     }
     pendingReview = {before, pipeline: $('Pipeline').value, summary: result.summary, choices: result.choices,
       photo_count: result.photo_count, portfolio: result.portfolio};

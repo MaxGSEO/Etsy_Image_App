@@ -151,6 +151,7 @@ class AdaptiveResult(BaseModel):
 
 
 class Evidence(BaseModel):
+    recovery_tags: list[Tag] = Field(default_factory=list, max_length=13)
     previous_sets: list[Annotated[list[Tag], Field(min_length=13, max_length=13)]] = Field(default_factory=list, max_length=2)
     history: list[Keyword] = Field(default_factory=list, max_length=40)
     adaptive: AdaptiveResult | None = None
@@ -579,6 +580,9 @@ async def carry_history(session, evidence, previous, tags, product_id=None):
         if (len(normalized) == 13 and all(t in rows and rows[t].checked_on for t in normalized)
                 and not any(set(normalized) == set(other) for other in portfolios)):
             portfolios.append(normalized)
+    # Keep the actual last selection available even when older sets outrank it.
+    if portfolios and portfolios[0] == [phrase_key(t) for t in tags]:
+        evidence.recovery_tags = portfolios[0]
     # Shortlist the strongest distinct revisions before spending quota on rechecks.
     # These metrics never bypass today's eligibility, lock or fit checks.
     if saved_sets:
@@ -594,7 +598,7 @@ async def carry_history(session, evidence, previous, tags, product_id=None):
              and 0 < len(t) <= 20 and not re.search(r"[,\r\n]",r.phrase)]
     extra.sort(key=lambda t: (not saturated(rows[t]), t in archive, demand_level(rows[t].clicks),
                               rows[t].checked_on), reverse=True)
-    wanted = list(dict.fromkeys([t for group in evidence.previous_sets for t in group] + extra))[:40]
+    wanted = list(dict.fromkeys([t for group in evidence.previous_sets for t in group] + evidence.recovery_tags + extra))[:40]
     fresh = evidence.measurements(fresh=True)
     stale = [t for t in wanted if t not in fresh and rows[t].checked_on != today()]
     for start in range(0, len(stale), BATCH_SIZE):

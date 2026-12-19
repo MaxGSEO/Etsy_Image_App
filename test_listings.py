@@ -764,6 +764,55 @@ class ListingsTest(unittest.TestCase):
         if proposal.portfolio:
             self.assertFalse(proposal.portfolio.baseline)
 
+    def test_v7_optimizer_matches_exhaustive_and_reports_limit(self):
+        from itertools import combinations
+        import listings as l, research as r
+        terms = ["bell "+str(i) for i in range(14)]+["metal ornament","temple gift"]
+        by = {t:l.IntentChoice(phrase=t,family=t,fit="Seller",reason="ok",decision="Core",
+                  opportunity=30+i,intent="Recipient" if i==15 else "Product") for i,t in enumerate(terms)}
+        by[terms[12]].family=terms[11]
+        by[terms[13]].fit="Reject"
+        rows={t:r.Keyword(phrase=t,searches="20") for t in terms}
+        groups=[g for g in combinations(terms,13) if terms[0] in g and terms[-1] in g
+                and terms[13] not in g and len({by[t].family for t in g})==13]
+        args=(by,rows,set(terms),{},list(groups[0]),[terms[0]],{"Product","Recipient"})
+        tags,value,n,done=l.optimize_tags(*args)
+        self.assertTrue(done)
+        self.assertEqual(value,max(l.portfolio_value(g,by,rows,{}) for g in groups))
+        self.assertIn(set(tags),[set(g) for g in groups])
+        tags,_,_,done=l.optimize_tags(*args,limit=1)
+        self.assertFalse(done)
+        self.assertEqual(tags,list(groups[0]))
+
+    def test_v7_automatic_recovery_once_and_stale_lock_protection(self):
+        import research as r
+        tags=["bell "+str(n) for n in range(14)]
+        evidence=dict(source="eRank",recovery_tags=tags[:13], keywords=[
+            dict(phrase=t,checked_on=r.today()) for t in tags])
+        req=dict(name="Temple bell",target="review",current=dict(self.fields,tags=tags[:12]+tags[-1:]),
+                 evidence=evidence,locked_tags=tags[:1])
+        def output(ok):
+            return SimpleNamespace(output_text=json.dumps(dict(title="Temple bell",description="A bell",questions=[],
+                match="no photos",summary="Checked",choices=[dict(phrase=t,intent="Product",
+                family=t,fit="Seller" if ok or i else "Reject",reason="review") for i,t in enumerate(tags[:13])])))
+        with patch.object(self.app,"get_genai_client") as client:
+            writer=client.return_value.interactions.create
+            writer.side_effect=[output(False),output(True)]
+            got=self.client.post("/api/listings/generate",json=req)
+            self.assertEqual(got.status_code,200,got.text[:250])
+            self.assertEqual(set(got.json()["tags"]),set(tags[:13]))
+            self.assertIn("Recovered",got.json()["summary"])
+            self.assertEqual(writer.call_count,2)
+            writer.reset_mock()
+            writer.side_effect=[output(False),output(False)]
+            self.assertEqual(self.client.post("/api/listings/generate",json=req).status_code,409)
+            self.assertEqual(writer.call_count,2)
+            writer.reset_mock()
+            writer.side_effect=[output(False)]
+            evidence["keywords"][12]["checked_on"]="2000-01-01"
+            self.assertEqual(self.client.post("/api/listings/generate",json=req).status_code,409)
+            self.assertEqual(writer.call_count,1)
+
     def test_commercial_opportunity(self):
         import listings, research
         c = listings.IntentChoice(phrase="wood animal",intent="Product",family="Animal",
