@@ -1,0 +1,84 @@
+--- a/listings.py
++++ b/listings.py
+@@ -1047,23 +1047,72 @@
+     return proposal
+
+
++def catalog_row(record, available):
++    row = dict(record)
++    body = json.loads(row.pop("body"))
++    photos = json.loads(row.pop("photos"))
++    for photo in photos:
++        photo["available"] = available(photo["image_id"])
++    offer = body.get("offer", {})
++    row["offer"] = {name: offer.get(name, "") for name in ("price", "currency", "quantity")}
++    row["selected_count"] = len(photos)
++    row["approved_count"] = sum(p["available"] and p["review_status"] == "approved" for p in photos)
++    if not available(row["cover"]):
++        row["cover"] = None
++    row["reference"] = row["sku"] == "TEST-ELEPHANT" and not row["simulation"]
++    row["simulation"] = bool(row["simulation"] or row["reference"])
++    problems = draft_blockers({**body, "simulation": row["simulation"], "buyer_photos": photos,
++                               "missing": row.pop("missing")})
++    groups = list(dict.fromkeys(problem["group"] for problem in problems))
++    receipt_status = row.pop("receipt_status")
++    receipt_revision = row.pop("receipt_revision")
++    remote_id = row.pop("receipt_remote_id")
++    row["receipt"] = (dict(status=receipt_status, revision=receipt_revision, remote_id=remote_id)
++                      if receipt_status else None)
++    if receipt_status == "verified" and remote_id and receipt_revision == row["revision"]:
++        groups.insert(0, "private")
++    elif receipt_status:
++        groups.insert(0, "reconcile")
++        problems.insert(0, issue("reconcile", "receipt", "Check the Etsy draft outcome."))
++    if not groups:
++        groups.append("local")
++    row["statuses"] = groups
++    row["first_blocker"] = problems[0] if problems else None
++    return row
++
++
+ @router.get("")
+ def index():
++    def available(image_id):
++        if image_id not in availability:
++            availability[image_id] = photo_available(image_id)
++        return availability[image_id]
++
++    availability = {}
+     with db.get_conn() as conn:
+         rows = conn.execute("""
+-            SELECT id, name, revision, saved_at,
+-                   json_extract(body,'$.sku') AS sku, json_extract(body,'$.archived') AS archived,
+-                   json_extract(body,'$.simulation') AS simulation,
++            SELECT v.id, v.name, v.revision, v.saved_at, v.body,
++                   json_extract(v.body,'$.sku') AS sku, json_extract(v.body,'$.archived') AS archived,
++                   json_extract(v.body,'$.simulation') AS simulation,
+                    COALESCE((SELECT image_id FROM buyer_photos b WHERE b.id=v.id AND b.revision=v.revision AND position=0),
+                      (SELECT image_id FROM listing_photos p WHERE p.id=v.id AND p.revision=v.revision AND position=0)) AS cover,
+-                   json_extract(body, '$.evidence.source') AS source,
++                   json_extract(v.body, '$.evidence.source') AS source,
+                    (SELECT COUNT(*) FROM json_each(v.body, '$.evidence.tag_checks') AS k
+-                    WHERE json_extract(k.value, '$.source')='eRank alternative') AS alternative_count
++                    WHERE json_extract(k.value, '$.source')='eRank alternative') AS alternative_count,
++                   (SELECT COUNT(*) FROM listing_photos p
++                    WHERE p.id=v.id AND p.revision=v.revision AND p.image_id IS NULL) AS missing,
++                   (SELECT json_group_array(json_object('image_id', image_id, 'original', original,
++                            'review_status', review_status, 'operation', operation))
++                    FROM (SELECT b.image_id, b.original, i.review_status, i.operation
++                          FROM buyer_photos b LEFT JOIN images i ON i.id=b.image_id
++                          WHERE b.id=v.id AND b.revision=v.revision ORDER BY b.position)) AS photos,
++                   e.status AS receipt_status, e.revision AS receipt_revision, e.remote_id AS receipt_remote_id
+             FROM listing_versions v
+-            WHERE revision=(SELECT MAX(revision) FROM listing_versions WHERE id=v.id)
+-            ORDER BY saved_at DESC, rowid DESC
+-        """).fetchall()
+-    return {"drafts": [dict(r) for r in rows], **research.status()}
++            LEFT JOIN etsy_attempts e ON e.shop=? AND e.id=v.id
++            WHERE v.revision=(SELECT MAX(revision) FROM listing_versions WHERE id=v.id)
++            ORDER BY v.saved_at DESC, v.rowid DESC
++        """, (os.getenv("ETSY_SHOP_ID", ""),)).fetchall()
++    return {"drafts": [catalog_row(r, available) for r in rows], **research.status()}
+
+
+ @router.get("/{listing_id}")
