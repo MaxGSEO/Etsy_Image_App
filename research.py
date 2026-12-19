@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from datetime import datetime, timezone
 from urllib.parse import urlencode
+from uuid import UUID
 
 import httpx
 from cryptography.fernet import Fernet
@@ -293,6 +294,7 @@ async def expand_keywords(session, req, result):
 
 
 class Search(BaseModel):
+    product_id: UUID | None = None
     previous: Evidence | None = None
     previous_tags: list[Tag] = Field(default_factory=list, max_length=13)
     ideas: list[SearchIdea] = Field(default_factory=list, max_length=8)
@@ -518,11 +520,41 @@ async def keyword_rows(session, sources):
     return rows
 
 
-async def carry_history(session, evidence, previous, tags):
+def historical_demand(product_id):
+    """Use the newest recorded observation per selected phrase in this product only."""
+    with db.get_conn() as conn:
+        records = conn.execute("SELECT body FROM listing_versions WHERE id=? ORDER BY revision DESC LIMIT 20",
+                               (str(product_id),)).fetchall()
+    found = {}
+    for record in records:
+        body = json.loads(record["body"])
+        raw = body.get("evidence") or {}
+        if raw.get("source") != "eRank" or raw.get("needs_review"):
+            continue
+        selected = {phrase_key(t) for t in body.get("fields", {}).get("tags", [])}
+        for group in ("tag_checks", "adaptive", "keywords", "history"):
+            items = (raw.get(group) or {}).get("rows") if group == "adaptive" else raw.get(group)
+            for item in items or []:
+                term = phrase_key(item["phrase"])
+                if term in selected and term not in found and item.get("checked_on"):
+                    found[term] = Keyword.model_validate(item)
+    return found
+
+
+def saturated(row):
+    value = row.competition.replace(",", "").strip()
+    return value.isdecimal() and len(value) <= 15 and int(value) >= 1_000_000
+
+
+async def carry_history(session, evidence, previous, tags, product_id=None):
     """Carry only checked eRank phrases, never old seller claims or fit decisions."""
     if not previous or previous.source != "eRank" or previous.needs_review:
         return
     rows = previous.measurements()
+    archive = historical_demand(product_id) if product_id else {}
+    for term, row in archive.items():
+        if term not in rows or row.checked_on > rows[term].checked_on:
+            rows[term] = row
     portfolios = []
     for portfolio in [tags, *previous.previous_sets]:
         normalized = list(dict.fromkeys(phrase_key(t) for t in portfolio))
@@ -533,6 +565,8 @@ async def carry_history(session, evidence, previous, tags):
     # Keep both complete sets ahead of high-demand alternatives, newest first.
     extra = [t for t,r in rows.items() if r.checked_on and demand_level(r.searches) == 2
              and 0 < len(t) <= 20 and not re.search(r"[,\r\n]",r.phrase)]
+    extra.sort(key=lambda t: (not saturated(rows[t]), t in archive, demand_level(rows[t].clicks),
+                              rows[t].checked_on), reverse=True)
     wanted = list(dict.fromkeys([t for group in portfolios for t in group] + extra))[:40]
     fresh = evidence.measurements(fresh=True)
     stale = [t for t in wanted if t not in fresh and rows[t].checked_on != today()]
@@ -653,7 +687,7 @@ async def collect(session, req):
     for row, idea in zip(evidence.keywords[1:], evidence.ideas):
         row.intent = (f"Photo {idea.photo} · " if idea.photo else "Seller facts · ") + idea.detail
     evidence.keywords[0].intent = f"{len(items)} ranked results checked across {len({i['shop_name'] for i in items.values()})} shops. Review the sample for fit."
-    await carry_history(session, evidence, req.previous, req.previous_tags)
+    await carry_history(session, evidence, req.previous, req.previous_tags, req.product_id)
     return evidence
 
 

@@ -670,8 +670,42 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(ai.decisions.create.call_count, 1)
             self.assertEqual(ai.interactions.create.call_args.kwargs["model"], "gemini-4-hydrogen")
             self.assertEqual(ai.decisions.create.call_args.kwargs["model"], "gemini-decision-2")
+            req["evidence"]["source"] = "eRank"
+            retry = self.client.post("/api/listings/generate",json=dict(req,supplement=True))
+            self.assertEqual(retry.json(), {"needs_supplement": True})
             answers.pop("tag0")
             self.assertEqual(self.client.post("/api/listings/generate", json=req).status_code, 502)
+
+    def test_v5_recover_only_selected_in_product(self):
+        import asyncio, research
+        data = dict(self.data, evidence={"source":"eRank","keywords":[
+            dict(phrase=t, searches="46", checked_on=research.today()) for t in ["teak elephant","unselected"]]})
+        self.assertEqual(self.client.put(self.path, json=data).status_code,200)
+        self.assertEqual(self.client.put(self.path, json=dict(self.data, revision=1)).status_code,200)
+        self.assertFalse(research.historical_demand(uuid.uuid4()))
+        current = research.Evidence(source="eRank")
+        asyncio.run(research.carry_history(None, current, research.Evidence(source="eRank"), [],
+                                            self.path.split("/")[-1]))
+        self.assertEqual([r.phrase for r in current.history], ["teak elephant"])
+
+    def test_v5_relevance_history_and_explicit_lock(self):
+        import listings, research
+        terms = ["room decor"] + [f"term {i}" for i in range(14)]
+        rows = {t:research.Keyword(phrase=t, searches="100", competition="7,757,470") for t in terms}
+        choices = [listings.IntentChoice(phrase=t, family=t, intent="Product", fit="Seller",
+                    decision="Core", reason="supported") for t in terms]
+        req = listings.WriteRequest(target="review",name="Bell",current=self.fields,
+            evidence=research.Evidence(history=[rows[terms[-1]]]))
+        self.assertLess(listings.commercial_opportunity(choices[0],rows[terms[0]]),
+                        listings.commercial_opportunity(choices[1],rows[terms[1]]))
+        req.locked_tags = ["room decor"]
+        allowed = set(terms)
+        self.assertEqual(listings.prioritize_verified(req,choices,rows,allowed), ["room decor","term 13"])
+        req.locked_tags = []
+        choices[-1].fit = "Reject"
+        self.assertEqual(listings.prioritize_verified(req,choices,rows,allowed), [])
+        self.assertNotIn("room decor",allowed)
+        self.assertEqual(len(listings.select_intents(choices,allowed)),13)
 
     def test_commercial_opportunity(self):
         import listings, research

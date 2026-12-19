@@ -1687,7 +1687,27 @@ const listing = (() => {
       }
     }
     progress('Reviewing the listing with Gemini…');
-    const result = await api('/generate', {...product, current: before, target: 'review', use_photos: $('UsePhotos').checked});
+    const request = {...product, current: before, target: 'review', use_photos: $('UsePhotos').checked};
+    const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
+      !evidence.keywords.some(r => r.source === 'V5 supplement') && evidence.keywords.length < 60;
+    let result = await api('/generate', {...request, supplement: canExpand});
+    if (result.needs_supplement) {
+      progress('Fewer than 13 supported tag families. Finding additional searches from confirmed facts…');
+      const ideas = await api('/generate', {...request, target:'all', use_photos:false, supplement:true});
+      const seen = keywordMap();
+      const alternatives = [...new Set([...ideas.alternatives, ...ideas.tags].map(key))]
+        .filter(t => !seen.has(t)).slice(0, Math.min(20, 60 - evidence.keywords.length));
+      if (alternatives.length) {
+        progress('Checking ' + alternatives.length + ' additional phrases with eRank…');
+        const rows = await api('/research', {tags:[], alternatives});
+        evidence.keywords.push(...rows.map(r => ({...r, source:'V5 supplement'})));
+        change();
+        render();
+      }
+      progress('Rechecking the expanded portfolio against confirmed facts…');
+      result = await api('/generate', {...request, use_photos:false, supplement:false});
+      result.summary = ('V5 checked ' + alternatives.length + ' extra phrases. ' + result.summary).slice(0,2000);
+    }
     pendingReview = {before, pipeline: $('Pipeline').value, summary: result.summary, choices: result.choices,
       photo_count: result.photo_count, portfolio: result.portfolio};
     const added = result.tags.filter(t => !before.tags.some(b => key(t) === key(b)));
@@ -1784,7 +1804,7 @@ const listing = (() => {
           progress('Researching ' + ideas.length + ' product phrases and related keywords…');
         }
         const reuse = $('Cumulative').checked && !stale && evidence.source === 'eRank';
-        const history = reuse ? {previous:evidence, previous_tags:readCopy().tags} : {};
+        const history = reuse ? {previous:evidence, previous_tags:readCopy().tags, product_id:id || null} : {};
         const newData = await api('/research', {...history, seed, ideas, listing_ids, autocomplete: $('Autocomplete').checked,
           autocomplete_seed: $('Prefix').value.trim()});
         product.evidence = evidence = newData;

@@ -250,6 +250,7 @@ class Draft(Product):
 
 
 class WriteRequest(Product):
+    supplement: bool = False
     pipeline: Literal["default", "hydrogen"] = "default"
     current: Copy
     target: Literal["all", "title", "tags", "description", "copy", "review", "modules", "factsheet"] = "all"
@@ -318,7 +319,16 @@ def commercial_opportunity(item, row):
     fit = 30 if item.fit == "Use" else 40
     if item.decision == "Broad":
         fit -= 5
+    if generic_competition(item, row):
+        fit -= 25
     return round(fit + 20*(searches or 0) + 15*(clicks or 0) + 10*(ctr or 0) + 15*room)
+
+
+def generic_competition(item, row):
+    return research.saturated(row) and (item.decision == "Broad" or item.fit == "Use" or
+        set(research.phrase_key(item.phrase).split()) <= {
+            "room", "living", "home", "decor", "wall", "art", "gift", "gifts", "for",
+            "her", "him", "housewarming", "idea", "ideas", "unique", "decoration", "office"})
 
 
 def select_intents(choices, allowed, rows=None, strategy="Original", locked=()):
@@ -471,6 +481,36 @@ def decide_tags(client, req, photos, choices):
     # Keep the writer's relative order for specific queries. Material variants
     # must not displace every distinguishing feature before intent selection.
     choices.sort(key=lambda c: {"Core":0, "Detail":0, "Broad":1, "Skip":2}[c.decision])
+
+
+def prioritize_verified(req, choices, rows, allowed):
+    """Honor manual locks first. Recover specific proven phrases without losing intents."""
+    key = research.phrase_key
+    locks = [key(t) for t in req.locked_tags]
+    eligible = [c for c in choices if key(c.phrase) in allowed and c.decision != "Skip"
+                and c.fit in {"Seller", "Photo", "Use"}]
+    broad = {key(c.phrase) for c in eligible if generic_competition(c, rows[key(c.phrase)])} - set(locks)
+    if broad and len(select_intents(eligible, allowed - broad, locked=locks)) == 13:
+        for c in eligible:
+            if key(c.phrase) in broad:
+                c.decision = "Skip"
+                c.reason = "Generic query with at least one million competing listings. More specific alternatives available."
+        allowed.difference_update(broad)
+    prior = {key(t) for group in req.evidence.previous_sets for t in group}
+    prior.update(key(r.phrase) for r in req.evidence.history)
+    by_tag = {key(c.phrase): c for c in eligible}
+    base = select_intents(eligible, allowed, locked=locks)
+    intents = {by_tag[t].intent for t in base}
+    for c in sorted(eligible, key=lambda c: c.opportunity or 0, reverse=True):
+        t = key(c.phrase)
+        if (t not in prior or t in locks or t in broad or c.fit != "Seller"
+                or c.decision not in {"Core", "Detail"} or research.demand_level(rows[t].searches) != 2):
+            continue
+        proposed = select_intents(eligible, allowed, locked=locks + [t])
+        if len(proposed) == 13 and intents <= {by_tag[x].intent for x in proposed} and len(
+                {key(by_tag[x].family) for x in proposed}) == 13:
+            locks.append(t)
+    return locks
 
 
 def review_portfolio(client, req, photos, proposal, rows, allowed):
@@ -752,7 +792,7 @@ Use only confirmed facts, varied buyer intents and accurate synonyms. Avoid dupl
 word orders and unsupported claims. No search metrics are available. Never imply verification.
 Summarize edits for the seller. Keep private questions in questions only.
 """
-        elif req.evidence.previous_sets:
+        elif req.evidence.previous_sets or req.evidence.history:
             prompt += """Decision 2 has already compared complete portfolios. Keep the selected
 tags exactly unless an unsupported claim requires replacement. Preserve all existing search
 intents when substituting. Do not drop a supported measured tag for an unmeasured variant.
@@ -868,14 +908,15 @@ These phrases are research candidates only. Do not include them in the public li
         if (req.evidence.needs_review or not req.current.tags or
                 any(research.phrase_key(t) not in allowed for t in req.current.tags)):
             raise HTTPException(409, "Check all current tags with eRank before final review.")
-        if req.evidence.history or req.evidence.previous_sets:
+        if req.evidence.history or req.evidence.previous_sets or len(allowed) > 60:
             # Keep the model and Decision 2 within the existing 60-choice limit.
             # Current and previous portfolios occupy at most 39 protected slots.
             protected = {research.phrase_key(t) for t in req.current.tags}
             protected.update(research.phrase_key(t) for group in req.evidence.previous_sets for t in group)
             fresh_terms = req.evidence.measurements(fresh=True)
             ordered = sorted((t for t in rows if t in allowed),
-                             key=lambda t:(t in protected, research.demand_level(rows[t].searches),
+                             key=lambda t:(t in protected, rows[t].source == "V5 supplement",
+                                           research.demand_level(rows[t].searches), not research.saturated(rows[t]),
                                            t in fresh_terms), reverse=True)
             allowed = set(ordered[:60])
             for key in ("keywords", "tag_checks", "adaptive"):
@@ -946,6 +987,20 @@ first within a family. Prefer narrow accurate terms to generic traffic. Exclude 
 attributes even from backups. Never invent styles or occasions to fill an intent.
 Prioritize diversity in the 13 proposed tags. The app picks one per intent first and then
 fills from ranked choices, one per family. In summary discuss title and description only.
+"""
+    if req.target == "all" and req.supplement:
+        prompt += """
+We need more distinct seller-supported tag families. In alternatives generate up to 20 NEW
+searches from confirmed attributes, complementary components, subject, collectors and gifts.
+Avoid generic decor, unconfirmed photo details and variants of phrases already measured.
+"""
+    if req.target == "review":
+        prompt += """
+Prioritize seller-confirmed product types, colors, components, motifs and distinct buyer needs.
+Do not transfer a feature of the stand to the object. Photo-only motifs cannot support gift
+or collector terms unless confirmed. Avoid broad generic room decor and generic gift terms.
+Assess every historical measured candidate for current relevance. Require a separate family
+for each different confirmed feature, never for alternate word order or synonyms.
 """
     if correction:
         prompt += """
@@ -1087,11 +1142,19 @@ Replace unsupported tags with other supported alternatives. Cite exact full line
             allowed -= {research.phrase_key(c.phrase) for c in proposal.choices if c.decision == "Skip"}
         for c in proposal.choices:
             c.opportunity = commercial_opportunity(c, rows[research.phrase_key(c.phrase)])
-        proposal.tags = select_intents(proposal.choices, allowed, locked=req.locked_tags)
+        locks = prioritize_verified(req, proposal.choices, rows, allowed)
+        proposal.tags = select_intents(proposal.choices, allowed, locked=locks)
+        if req.supplement and req.evidence.source == "eRank":
+            supported = [c for c in proposal.choices if c.fit in {"Seller", "Use"}]
+            if len(select_intents(supported, allowed, locked=req.locked_tags)) < 13:
+                return {"needs_supplement": True}
         if req.locked_tags and len(proposal.tags) != 13:
             raise HTTPException(409, "Cannot verify a full set with these locks. Check relevance and measurements in Keyword Manager.")
         if req.pipeline == "hydrogen":
-            review_portfolio(client, req, parts[:-1], proposal, rows, allowed)
+            review_portfolio(client, req.model_copy(update={"locked_tags": locks}), parts[:-1], proposal, rows, allowed)
+        recovered = [t for t in locks if t not in req.locked_tags]
+        if recovered:
+            proposal.summary = ("V5 retained verified history: " + ", ".join(recovered) + ". " + proposal.summary)[:2000]
         proposal.explanations = [Explanation(phrase=c.phrase, reason=c.reason) for c in proposal.choices
                                  if research.phrase_key(c.phrase) in proposal.tags][:13]
     if req.locked_tags and req.target in {"tags", "all"}:
