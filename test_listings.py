@@ -561,6 +561,26 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(self.client.post("/api/listings/generate", json=req).status_code,409)
             self.assertEqual(writer.call_count,2)
 
+    def test_description_focus_only_uses_confirmations(self):
+        import listings as l
+        rows = [dict(field="Visual notes", value="Raised trunk", status="confirmed"),
+                dict(field="Use", value="ตั้งโชว์", status="confirmed"),
+                dict(field="Meaning", value="unverified symbolism"),
+                dict(field="Production", value="rejected process", status="excluded")]
+        req = l.WriteRequest(name="Elephant", facts="Elephant", current=self.fields,
+                             target="description", editor={}, fact_sheet=rows)
+        with patch.object(l, "writer_text", return_value=json.dumps(
+                {"options":[{"description":"An elephant with a raised trunk."}], "questions":[]})) as writer:
+            l.write_copy(req, None)
+        prompt = writer.call_args.args[2][-1]["text"]
+        self.assertIn('"description_focus": ["Visual notes", "Use"]', prompt)
+        self.assertIn("ตั้งโชว์", prompt)
+        self.assertNotIn("unverified symbolism", prompt)
+        self.assertNotIn("rejected process", prompt)
+        draft = dict(self.data, fact_sheet=rows)
+        self.assertEqual(self.client.put(self.path, json=draft).status_code, 200)
+        self.assertEqual(self.client.get(self.path).json()["fact_sheet"][2]["status"], "pending")
+
     def test_sheet_review_and_thai_sources(self):
         import listings
         facts = "Teak figurine"

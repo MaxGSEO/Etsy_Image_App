@@ -19,6 +19,10 @@ const listing = (() => {
     Origin:'แหล่งที่มา', Production:'วิธีผลิต', Finish:'การเคลือบผิว', Condition:'สภาพสินค้า',
     Contents:'สิ่งที่ได้รับ', Care:'การดูแล', Shipping:'การจัดส่ง'};
   const componentPrompts = {
+    'Visual notes': 'Which details distinguish this variant in the photos? Describe the shape, pose or how parts fit together.',
+    Production: 'Which steps can you verify? Name the part and process. Leave unknown methods blank.',
+    Meaning: 'What does this motif mean to your shop? Optional. Avoid promises or claims about spiritual effects.',
+    Use: 'How would a buyer display or use this piece? Distinguish suggested props from included parts.',
     'Included base': 'Is a base or stand included? Describe it or confirm that it is absent.',
     'Included striker': 'Is a striker or mallet included? Confirm each item separately.',
     Material: 'What is the material of each component you can verify?',
