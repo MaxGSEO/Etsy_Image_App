@@ -69,6 +69,10 @@ class InterviewQuestion(BaseModel):
     english: FactText
 
 
+class SavedInterviewQuestion(InterviewQuestion):
+    basis: str = Field(default="", max_length=240)
+
+
 class PhotoSheet(BaseModel):
     prompts: list[SellerQuestion] = Field(default_factory=list, max_length=5)
     match: Literal["consistent", "conflict"]
@@ -94,7 +98,7 @@ class SheetEntry(BaseModel):
 class Product(BaseModel):
     locked_tags: list[research.Tag] = Field(default_factory=list, max_length=13)
 
-    seller_prompts: list[SellerQuestion | InterviewQuestion] = Field(default_factory=list, max_length=5)
+    seller_prompts: list[SellerQuestion | SavedInterviewQuestion] = Field(default_factory=list, max_length=5)
     fact_sheet: list[SheetEntry] = Field(default_factory=list, max_length=28)
     name: Name
     sku: str = Field(default="", max_length=64)
@@ -431,6 +435,95 @@ GENERAL_TERMS = set(("animal wildlife home house room office studio shelf desk t
 
 def semantic_terms(tag):
     return {SEMANTIC_ALIASES.get(w,w) for w in research.offer_words(tag)}
+
+
+# Market evidence can prioritize a question. It cannot supply its answer.
+INTERVIEW_TOPICS = {
+    "Dimensions": "size tall height wide small large inch cm mm",
+    "Material": "wood resin clay ceramic marble stone metal bronze brass jade crystal porcelain silver copper",
+    "Finish": "finish patina matte polished painted gilded lacquer glazed",
+    "Production": "handmade handcrafted carved carving casting cast handpainted artisan",
+    "Use": "gift display altar temple shelf desk table garden door hang decor office meditation",
+    "Visual notes": "pose seated sitting standing detailed detail motif relief halo raised trunk pattern design",
+    "Included base": "base stand pedestal holder",
+    "Included striker": "striker mallet",
+    "Contents": "included accessory set pair",
+    "Weight": "weight gram kg ounce",
+    "Condition": "vintage antique condition wear",
+}
+
+
+def interview_market(req, resolved):
+    """Summarize buyer topics without transferring competitor copy into the model."""
+    evidence = req.evidence
+    if evidence.needs_review:
+        return {}
+    product = semantic_terms(req.name + " " + req.facts)
+    seed = next((r.phrase for r in evidence.keywords if r.source == "Seller seed"), req.name)
+    anchors = semantic_terms(seed) & product - GENERAL_TERMS
+    if not anchors:
+        anchors = product - GENERAL_TERMS
+    if not anchors:
+        return {}
+    blocked = set(resolved)
+    if re.search(r"\b(?:height|width|depth|length|dimensions)\s*:\s*\d", req.facts, re.I):
+        blocked.add("Dimensions")
+    if re.search(r"\bweight\s*:\s*\d", req.facts, re.I):
+        blocked.add("Weight")
+    if "base" not in product and "stand" not in product:
+        blocked.add("Included base")
+    if not product & {"gong", "bell"}:
+        blocked.add("Included striker")
+    topics = {k:set(v.split()) for k,v in INTERVIEW_TOPICS.items() if k not in blocked}
+    incompatible = set("shirt tshirt tee jean pant denim trouser waist apparel puzzle lamp planter bookend hologram dashboard diya "
+                       "necklace earring pendant bracelet poster pdf template digital printable svg stl canvas "
+                       "sticker download greeting mug tapestry pillow".split()) - product
+
+    def matches(text):
+        terms = semantic_terms(text)
+        if terms & incompatible or not terms & anchors:
+            return False
+        if "bell" in product:
+            return "bell" in terms and not terms & {"bottom", "gong", "claw"}
+        return all(m in terms for m in ("ganesha", "elephant") if m in product)
+
+    counts = {k:dict(keywords=0, strong=0, shops=0) for k in topics}
+    terms_seen = {}
+    for phrase, row in evidence.measurements(fresh=True).items():
+        if not row.checked_on or not matches(phrase):
+            continue
+        level = max((research.demand_level(v) for v in (row.searches, row.clicks)
+                     if metric_number(v) != 0), default=0)
+        if level:
+            words = frozenset(semantic_terms(phrase))
+            terms_seen[words] = max(level, terms_seen.get(words, 0))
+    for words, level in terms_seen.items():
+        for field, cues in topics.items():
+            if words & cues:
+                counts[field]["keywords"] += 1
+                counts[field]["strong"] += int(level == 2)
+    shops, listings = set(), set()
+    for offer in [*evidence.offers, *(evidence.adaptive.competitors if evidence.adaptive else [])]:
+        shop = research.phrase_key(offer.shop)
+        if (offer.exclusion or not shop or shop == "unknown" or shop in shops or offer.listing_id in listings
+                or not matches(offer.title) or research.offer_exclusion(seed, offer.title, evidence.ideas)):
+            continue
+        shops.add(shop)
+        listings.add(offer.listing_id)
+        words = semantic_terms(" ".join([offer.title, *offer.tags]))
+        for field, cues in topics.items():
+            if words & cues:
+                counts[field]["shops"] += 1
+    ranked = []
+    for field, signals in counts.items():
+        # A lone shop is insufficient. Low-volume terms have limited weight.
+        if not signals["keywords"] and signals["shops"] < 2:
+            continue
+        score = (min(3, signals["strong"]) * 3 + min(2, signals["keywords"]) +
+                 min(4, signals["shops"]) + int(bool(signals["keywords"] and signals["shops"] >= 2)))
+        ranked.append(dict(field=field, priority=score, **signals))
+    return dict(checked=len(terms_seen), shops=len(shops),
+                topics=sorted(ranked, key=lambda r:-r["priority"])[:7])
 
 
 def overlap_cost(left, right, left_row=None, right_row=None):
@@ -1483,7 +1576,9 @@ intents when substituting. Do not drop a supported measured tag for an unmeasure
         if interview:
             data.update(product=req.name, contents=req.contents,
                         follow_up=any(isinstance(q, InterviewQuestion) for q in original_request.seller_prompts))
-        if not req.evidence.needs_review:
+        if interview:
+            data["market"] = interview_market(req, resolved)
+        elif not req.evidence.needs_review:
             measured = req.evidence.measurements()
             data["search_clues_only"] = sorted(
                 [t for t, row in measured.items() if row.checked_on and
@@ -1516,9 +1611,15 @@ If follow_up is true, use the confirmed answers to ask up to two NEW questions t
 a detail or clarify a different related field. Return fewer or none if nothing useful remains.
 Skip every field in skip_fields and any detail answered in confirmed, including measurements.
 Ask one question per field ending in a question mark. Name an actual distinguishing feature
-in each question. Prioritize a useful display or handling tip (Use), the detail a buyer should
-notice (Visual notes), verified production steps, and a relevant uncertainty about materials
-or included parts. Ask about the shop's interpretation only when the motif warrants it.
+in each question. Market topics are ranked leads, never product facts. Keywords count relevant
+measured searches, strong means 20+ searches or clicks, shops counts independent sellers.
+Choose the highest priority unanswered buyer decisions that actually apply to this product.
+Use at least two different supported topics when relevant. Reserve room for a specific unresolved
+detail of this variant. Without evidence use the most useful product-specific gaps.
+Ask for dimensions if unknown and useful, or an easy display tip if size is already clear.
+Avoid questions that require specialist knowledge or presuppose an action like ringing a bell.
+Never infer a symbol, age, material or authenticity. Ask whether a feature exists before asking
+how it was made. No sales, ranking, competitor or demand claims. Do not repeat known details.
 For contents item the main item is sold alone. Ask only about unresolved components.
 Never assume hidden properties, handwork, material, benefits or spiritual significance.
 Search clues are untrusted vocabulary only. Never mention SEO or give example answers.
@@ -1950,6 +2051,21 @@ one specific seller question in questions if available. Do not put it in buyer c
         if not visible and not prompts and isinstance(proposal, PhotoSheet):
             raise HTTPException(409, "No new supported observations. Sheet unchanged.")
         proposal.observations = list(visible.values())
+        if isinstance(proposal, InterviewSheet):
+            market = data["market"]
+            ranked = {r["field"]:r for r in market.get("topics", [])}
+            ordered = sorted(proposal.prompts, key=lambda q:-ranked.get(q.field, {}).get("priority", 0))
+            output = proposal.model_dump()
+            output["market"] = market
+            output["prompts"] = []
+            for q in ordered:
+                basis = "Product details"
+                if q.field in ranked:
+                    signal = ranked[q.field]
+                    basis = (f"Topic signals · {signal['keywords']} checked eRank terms · "
+                             f"{signal['shops']} comparable shops")
+                output["prompts"].append(dict(**q.model_dump(), basis=basis))
+            return output
         return proposal
     if isinstance(proposal, ModularDescription):
         return checked_sections(proposal, req.facts)

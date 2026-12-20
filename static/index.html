@@ -1088,9 +1088,16 @@
         <p lang="th">ตรวจสอบหรือแก้ไขเป็นภาษาไทยได้ เลือก “ยืนยัน” เฉพาะข้อมูลที่ถูกต้อง แล้วกด “เสร็จสิ้น” และบันทึกร่าง</p>
         <button class="primary-btn" id="lsInspect">Start guided questions</button>
         <p id="lsPhotoScope"></p>
+        <details id="lsInterviewResearch">
+          <summary>Find fresh eRank keywords and competitor listings</summary>
+          <p>One US search for this interview only. Your saved research and tags stay unchanged.</p>
+          <label>Product search <input id="lsInterviewSeed" maxlength="40" placeholder="e.g. wooden elephant figurine"></label>
+          <button class="ghost-btn" id="lsResearchAsk">Research &amp; ask</button>
+        </details>
         <p role="status" id="lsSheetStatus"></p>
         <section id="lsInterview" hidden aria-label="Guided questions">
           <small id="lsTurn"></small>
+          <p id="lsTopicBasis"></p>
           <h3 id="lsPrompt" aria-live="polite"></h3>
           <div id="lsAnswer"></div>
           <div class="ls-next">

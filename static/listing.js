@@ -185,6 +185,12 @@ const listing = (() => {
       'Uses your product name and confirmed facts. No photos attached. Answer in English or Thai.';
     $('Inspect').textContent = questions.length ? 'Ask follow-up questions' : 'Start guided questions';
     $('Inspect').hidden = Boolean(active);
+    $('InterviewResearch').hidden = Boolean(active) || !catalog.erank;
+    $('TopicBasis').textContent = active?.basis || '';
+    $('TopicBasis').hidden = !active?.basis;
+    if (!active && !stale && !evidence.needs_review && (evidence.keywords.length || evidence.offers?.length)) {
+      $('PhotoScope').textContent += ' Uses saved research to prioritize topics.';
+    }
     $('Interview').hidden = !questions.length;
     $('Turn').textContent = questions.length ? (active ? 'Question ' + (turn+1) + ' of ' + questions.length :
       questions.filter(q => factSheet.some(r => r.field === q.field && r.status === 'confirmed')).length +
@@ -271,6 +277,8 @@ const listing = (() => {
     moveTurn(turn+1);
   };
   $('OpenSheet').onclick = () => {
+    $('InterviewResearch').open = false;
+    $('InterviewSeed').value = $('Seed').value.trim() || ($('Name').value.length <= 40 ? $('Name').value : '');
     const questions = interviewQuestions();
     turn = questions.findIndex(q => !factSheet.some(r => r.field === q.field && r.status !== 'pending'));
     if (turn < 0) turn = questions.length;
@@ -281,36 +289,52 @@ const listing = (() => {
   };
   $('CloseSheet').onclick = () => $('Sheet').close();
   $('Sheet').oncancel = e => { if (busy) e.preventDefault(); };
-  $('Inspect').onclick = () => run('Preparing questions…', async () => {
-    $('Sheet').inert = true;
-    $('SheetStatus').textContent = 'Preparing questions for this product…';
-    try {
-      const {name, facts, contents, fact_sheet, photo_ids, seller_prompts} = readProduct();
-      const result = await api('/generate', {name, facts, contents, fact_sheet, photo_ids, seller_prompts, evidence,
-        current:{title:'',tags:[],description:''}, use_photos:!!photos.length, target:'interview'});
-      if (!result.prompts.length && !result.observations.length) {
-        $('SheetStatus').textContent = 'No new questions. Review your confirmed details and save your draft.';
-        return;
+  $('Inspect').onclick = () => askSeller(false);
+  $('ResearchAsk').onclick = () => askSeller(true);
+  function askSeller(refresh) {
+    return run('Preparing questions…', async () => {
+      $('Sheet').inert = true;
+      $('SheetStatus').textContent = 'Preparing questions for this product…';
+      try {
+        const {name, facts, contents, fact_sheet, photo_ids, seller_prompts} = readProduct();
+        let clues = stale ? emptyEvidence() : evidence;
+        if (refresh) {
+          const seed = $('InterviewSeed').value.trim();
+          if (!seed) throw new Error('Enter a short product search first.');
+          $('SheetStatus').textContent = 'Checking eRank and comparable shops…';
+          clues = await api('/research', {seed});
+          $('SheetStatus').textContent = 'Choosing questions…';
+        }
+        const result = await api('/generate', {name, facts, contents, fact_sheet, photo_ids, seller_prompts, evidence:clues,
+          current:{title:'',tags:[],description:''}, use_photos:!!photos.length, target:'interview'});
+        if (!result.prompts.length && !result.observations.length) {
+          $('SheetStatus').textContent = 'No new questions. Review your confirmed details and save your draft.';
+          return;
+        }
+        if (result.prompts.length) {
+          sellerPrompts = result.prompts;
+          turn = 0;
+        }
+        const keep = factSheet;
+        const added = result.observations.filter(o => !keep.some(r => r.field === o.field)).map(o => ({
+          field:o.field, value:o.english, status:'pending', observation:o, image_id:photos[o.photo-1],
+        }));
+        factSheet = [...added, ...keep];
+        $('InterviewResearch').open = false;
+        const market = result.market;
+        const summary = market?.topics?.length ?
+          market.checked + ' measured terms · ' + market.shops + ' comparable shops' : 'Product details only';
+        $('SheetStatus').textContent = result.prompts.length + ' questions · ' + added.length + ' photo observations · ' + summary;
+        renderSheet();
+        sheetCount();
+        change();
+      } catch (err) { $('SheetStatus').textContent = err.message; }
+      finally {
+        $('Sheet').inert = false;
+        if (!$('Interview').hidden) $('Interview').scrollIntoView({block:'center'});
       }
-      if (result.prompts.length) {
-        sellerPrompts = result.prompts;
-        turn = 0;
-      }
-      const keep = factSheet;
-      const added = result.observations.filter(o => !keep.some(r => r.field === o.field)).map(o => ({
-        field:o.field, value:o.english, status:'pending', observation:o, image_id:photos[o.photo-1],
-      }));
-      factSheet = [...added, ...keep];
-      $('SheetStatus').textContent = result.prompts.length + ' questions · ' + added.length + ' photo observations to review';
-      renderSheet();
-      sheetCount();
-      change();
-    } catch (err) { $('SheetStatus').textContent = err.message; }
-    finally {
-      $('Sheet').inert = false;
-      if (!$('Interview').hidden) $('Interview').scrollIntoView({block:'center'});
-    }
-  });
+    });
+  }
 
   // Edit a local selection until the seller explicitly applies it.
   let kmTags, kmLocks, kmSlot, kmVersions, kmBefore, kmPool;

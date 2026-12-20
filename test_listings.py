@@ -631,6 +631,33 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(self.client.put(self.path,json=draft).status_code,422)
             self.assertEqual(listings.Product(name="Old draft",facts=facts).confirmed_facts(),facts)
 
+    def test_interview_ranks_independent_market_signals(self):
+        import listings as l
+        def offer(i, shop, title):
+            return dict(listing_id=i, shop=shop, title=title, query="bell", price="", tags=["bronze bell"])
+        req = l.WriteRequest(name="Elephant bell", facts="Height: 3 cm", current=self.fields, target="interview",
+            evidence=dict(source="eRank", keywords=[
+                dict(phrase="elephant bell", source="Seller seed", checked_on="2026-12-20", searches="12"),
+                dict(phrase="brass elephant bell", checked_on="2026-12-20", searches="85"),
+                dict(phrase="vintage elephant bell jeans", checked_on="2026-12-20", searches="700"),
+                dict(phrase="elephant bell gift", checked_on="2026-12-20", searches="0")],
+                offers=[offer(1,"a","Elephant bell PRIVATE_COPY"),offer(2,"a","Elephant bell"),
+                        offer(3,"b","Elephant bell"),offer(4,"c","Vintage elephant bell jeans"),
+                        dict(offer(5,"d","Elephant bell"),exclusion="Unrelated")]))
+        response=dict(observations=[],match="consistent",prompts=[
+            dict(field="Care",english="How do you clean this bell?"),
+            dict(field="Material",english="What is the bell made of?")])
+        with patch.object(l,"writer_text",return_value=json.dumps(response)) as writer:
+            result=l.write_copy(req,None)
+        self.assertNotIn("PRIVATE_COPY",writer.call_args.args[2][-1]["text"])
+        self.assertNotIn("brass",writer.call_args.args[2][-1]["text"])
+        self.assertEqual(result["prompts"][0]["field"],"Material")
+        self.assertEqual(result["market"]["shops"],2)
+        self.assertEqual([r["field"] for r in result["market"]["topics"]],["Material"])
+        self.assertEqual(l.interview_market(req, {"Material"})["topics"],[])
+        req.evidence.needs_review=True
+        self.assertEqual(l.interview_market(req, set()),{})
+
     def test_english_interview_without_photos_and_follow_up(self):
         import listings as l
         q = dict(field="Use", english="Where would you place this bell?")
@@ -648,14 +675,14 @@ class ListingsTest(unittest.TestCase):
             return r.json()["prompts"], text
         prompts, text = ask([q, q, dict(q, field="Material"), dict(q, field="Finish", english="สีอะไร?")])
         self.assertIn("No photos", text)
-        self.assertEqual(prompts, [q])
+        self.assertEqual(prompts, [dict(q, basis="Product details")])
         req["seller_prompts"] = prompts
         req["fact_sheet"].append(dict(field="Use", value="Display in a cabinet", status="confirmed"))
         follow = dict(field="Visual notes", english="Which detail should face forward in the cabinet?")
         prompts, text = ask([q, follow])
         self.assertIn("Display in a cabinet", text)
         self.assertIn('"follow_up": true', text)
-        self.assertEqual(prompts, [follow])
+        self.assertEqual(prompts, [dict(follow, basis="Product details")])
         self.assertEqual(ask([])[0], [])
         draft = dict(self.data, fact_sheet=req["fact_sheet"], seller_prompts=prompts)
         self.assertEqual(self.client.put(self.path,json=draft).status_code,200)
