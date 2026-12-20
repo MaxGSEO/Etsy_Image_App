@@ -561,6 +561,15 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(self.client.post("/api/listings/generate", json=req).status_code,409)
             self.assertEqual(writer.call_count,2)
 
+    def test_carving_claims_are_independent_of_word_order(self):
+        import listings as l
+        facts = "Carved wooden elephant"
+        self.assertFalse(l.unsupported_claim("A wood carving", facts))
+        self.assertTrue(l.unsupported_claim("Carved elephant, hand-carved", facts))
+        self.assertTrue(l.unsupported_claim("A hand carving", facts))
+        self.assertTrue(l.unsupported_claim("Wood carving", "Wooden elephant"))
+        self.assertFalse(l.unsupported_claim("Hand-carved", "Hand carving"))
+
     def test_description_focus_only_uses_confirmations(self):
         import listings as l
         rows = [dict(field="Visual notes", value="Raised trunk", status="confirmed"),

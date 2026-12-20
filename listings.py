@@ -651,10 +651,11 @@ def ranked_alternatives(evidence, tags, suggestions):
 
 def unsupported_claim(text, facts):
     """A visible pattern cannot establish manufacture, age or solid construction."""
-    for pattern in (r"\b(?:hand[ -]?)?carv(?:ed|ing)\b", r"\bhand[ -]?(?:made|crafted)\b",
-                    r"\bvintage\b", r"\bsolid\b"):
-        hit = re.search(pattern, text, re.I)
-        if hit and not re.search(r"\b" + re.escape(hit.group()) + r"\b", facts, re.I):
+    # Check every claim, including stronger claims after a supported one.
+    # "Carved" supports "carving", but neither establishes hand carving.
+    for pattern in (r"\b(?:hand)?carv(?:ed|ings?)\b", r"\bhand[ -]?carv(?:ed|ings?)\b",
+                    r"\bhand[ -]?made\b", r"\bhand[ -]?crafted\b", r"\bvintage\b", r"\bsolid\b"):
+        if re.search(pattern, text, re.I) and not re.search(pattern, facts, re.I):
             return True
     return False
 
