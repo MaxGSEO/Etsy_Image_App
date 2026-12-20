@@ -570,6 +570,18 @@ class ListingsTest(unittest.TestCase):
         self.assertTrue(l.unsupported_claim("Wood carving", "Wooden elephant"))
         self.assertFalse(l.unsupported_claim("Hand-carved", "Hand carving"))
 
+    def test_unconfirmed_context_preserves_original_editor_guidance(self):
+        import listings as l
+        req = l.WriteRequest(name="Bell", facts="Bell", current=self.fields, target="copy",
+                             editor={}, fact_sheet=[dict(field="Meaning", value="Unconfirmed note")])
+        with patch.object(l, "writer_text", return_value=json.dumps(
+                {"options":[{"title":"Bell", "description":"A bell."}], "questions":[]})) as writer:
+            l.write_copy(req, None)
+        prompt = writer.call_args.args[2][-1]["text"]
+        self.assertIn("Develop a second paragraph", prompt)
+        self.assertNotIn("description_focus", prompt)
+        self.assertNotIn("Unconfirmed note", prompt)
+
     def test_description_focus_only_uses_confirmations(self):
         import listings as l
         rows = [dict(field="Visual notes", value="Raised trunk", status="confirmed"),
