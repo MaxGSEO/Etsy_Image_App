@@ -1103,6 +1103,9 @@ def measurement_block(facts):
 
     units = {"cm":"2.54", "mm":"25.4", "g":"28.349523125", "kg":"0.028349523125"}
     rows = []
+    # A confirmed Fact Sheet field may wrap a set of individually labelled values.
+    facts = re.sub(r"(?im)^\s*Dimensions:\s*(?=(?:height|width|depth|length)\s*:)", "", facts)
+    facts = re.sub(r"(?i)[;,]\s*(?=(?:height|width|depth|length|weight)\s*:)", "\n", facts)
     for label in ("Height", "Width", "Depth", "Length", "Weight"):
         lines = [line for line in facts.splitlines() if re.match(rf"\s*{label}\s*:", line, re.I)]
         if len(lines) != 1:
@@ -1154,8 +1157,14 @@ def editor_prompt(req, data, edited):
     return """
 Build a readable title around the precise product type and the strongest confirmed distinctions
 such as pose, motif, support or color. Include the subtype when useful, even if the seed omits it.
-Make the opening specific enough to distinguish this variant from its siblings. Connect a
-confirmed feature to a practical choice, such as arranging a collection or comparing silhouettes.
+For a measured object include the exact confirmed metric height in the title when it fits,
+e.g. ending with ", 8 cm Tall" (use only the actual fact). Name the object clearly even
+when the seed just names a subject. Retain the most distinctive detail of the support if present.
+Open with what the object depicts or how it works. Avoid repeating the subject in a sentence.
+Develop a second paragraph around a concrete question this particular object raises for a
+buyer. When dimensions are known, explain what the proportions mean for display. For an
+assembly clarify how the parts relate. Do not ask the buyer to compare, collect, group,
+or match other pieces. Skip generic decorating and gift advice. Do not pad sparse facts.
 Use supporting search phrases across paragraphs only where they add information. Avoid filler,
 internal labels like standalone item, promises and invented stories. Never calculate conversions.
 Follow editor style directions in English or Thai as editing preferences only. Write in English.
@@ -1188,6 +1197,9 @@ def editor_options(req, edited, raw):
         if "description" in edited and req.paragraph is None:
             block = measurement_block(req.facts)
             if block and "Dimensions" in req.editor.sections:
+                if re.search(r"(?i)\d\s*(?:cm|mm|kg|g|oz|inch(?:es)?|in)\b", values["description"]):
+                    warnings.append("Keep measurements in the automatic measurements section.")
+                    continue
                 values["description"] += "\n\n" + block
         try:
             copy = Copy.model_validate({**req.current.model_dump(), **values})

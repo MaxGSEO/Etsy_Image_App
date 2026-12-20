@@ -264,6 +264,7 @@ class ListingsTest(unittest.TestCase):
         result = propose("A bell.")
         self.assertIn("9.3 cm (approx. 3.66 in)", result.description)
         self.assertIn("10.9 g (approx. 0.38 oz)", result.description)
+        self.assertIn("1.97 in", l.measurement_block("Dimensions: Height: 3 cm, Width: 5 cm"))
         self.assertFalse(l.measurement_block("Height: 3-5 cm\nWeight: 7 cm"))
         self.assertIn("1.26 in", l.measurement_block("Height: 3,2 cm"))
         for text in ("Height: 3.66 inches", "Weight: 9.3 g", "Price 31"):
