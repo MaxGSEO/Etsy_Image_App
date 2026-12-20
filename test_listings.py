@@ -631,6 +631,36 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(self.client.put(self.path,json=draft).status_code,422)
             self.assertEqual(listings.Product(name="Old draft",facts=facts).confirmed_facts(),facts)
 
+    def test_english_interview_without_photos_and_follow_up(self):
+        import listings as l
+        q = dict(field="Use", english="Where would you place this bell?")
+        req = dict(name="Bell", facts="Hanging bell", target="interview", current=self.fields,
+                   fact_sheet=[dict(field="Material", value="PRIVATE_PENDING"),
+                               dict(field="Production", value="PRIVATE_SKIP", status="excluded")])
+        def ask(prompts):
+            with patch.object(l, "writer_text", return_value=json.dumps(dict(
+                    prompts=prompts, observations=[], match="consistent"))) as writer:
+                r = self.client.post("/api/listings/generate", json=req)
+            self.assertEqual(r.status_code, 200, r.text)
+            text = writer.call_args.args[2][-1]["text"]
+            self.assertNotIn("PRIVATE_", text)
+            self.assertNotIn(self.fields["title"], text)
+            return r.json()["prompts"], text
+        prompts, text = ask([q, q, dict(q, field="Material"), dict(q, field="Finish", english="สีอะไร?")])
+        self.assertIn("No photos", text)
+        self.assertEqual(prompts, [q])
+        req["seller_prompts"] = prompts
+        req["fact_sheet"].append(dict(field="Use", value="Display in a cabinet", status="confirmed"))
+        follow = dict(field="Visual notes", english="Which detail should face forward in the cabinet?")
+        prompts, text = ask([q, follow])
+        self.assertIn("Display in a cabinet", text)
+        self.assertIn('"follow_up": true', text)
+        self.assertEqual(prompts, [follow])
+        self.assertEqual(ask([])[0], [])
+        draft = dict(self.data, fact_sheet=req["fact_sheet"], seller_prompts=prompts)
+        self.assertEqual(self.client.put(self.path,json=draft).status_code,200)
+        self.assertEqual(self.client.get(self.path).json()["seller_prompts"], prompts)
+
     def test_photo_sheet_rejects_conflict_and_generated_views(self):
         from PIL import Image
         import db

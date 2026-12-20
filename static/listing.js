@@ -155,6 +155,11 @@ const listing = (() => {
       confirmed + ' confirmed · ' + pending + ' to review / รอตรวจสอบ' : 'Review photos or enter details · ตรวจสอบข้อมูล';
   }
 
+  let turn = 0;
+  function interviewQuestions() {
+    return sellerPrompts.filter(q => q.english);
+  }
+
   function renderSheet() {
     const row = (field, label) => {
       const entry = factSheet.find(r => r.field === field);
@@ -173,25 +178,42 @@ const listing = (() => {
         '<option value="confirmed">Confirm · ยืนยัน</option><option value="excluded">Exclude · ไม่ใช้</option></select></label></div>';
     };
     $('SheetFacts').textContent = $('Facts').value.trim() || 'No prior facts · ยังไม่มีข้อมูล';
+    const questions = interviewQuestions();
+    const active = questions[turn];
     $('PhotoScope').textContent = photos.length ?
-      'Sends up to 3 original photos and confirmed facts to AI · ส่งรูปต้นฉบับไม่เกิน 3 รูปและข้อมูลที่ยืนยันแล้ว' :
-      'Add original photos first · กรุณาเพิ่มรูปต้นฉบับก่อน';
-    $('Inspect').disabled = !photos.length;
+      'Uses confirmed facts and up to three original analysis photos. Answers can be in English or Thai.' :
+      'Uses your product name and confirmed facts. No photos attached. Answer in English or Thai.';
+    $('Inspect').textContent = questions.length ? 'Ask follow-up questions' : 'Start guided questions';
+    $('Inspect').hidden = Boolean(active);
+    $('Interview').hidden = !questions.length;
+    $('Turn').textContent = questions.length ? (active ? 'Question ' + (turn+1) + ' of ' + questions.length :
+      questions.filter(q => factSheet.some(r => r.field === q.field && r.status === 'confirmed')).length +
+      ' of ' + questions.length + ' answers confirmed') : '';
+    $('Prompt').textContent = active?.english || 'Review your answers below or ask a follow-up.';
+    $('Answer').innerHTML = active ? row(active.field) : '';
+    $('Previous').disabled = !turn;
+    $('Skip').hidden = $('ConfirmNext').hidden = !active;
+    $('Skip').textContent = active && factSheet.some(r => r.field === active.field && r.status === 'confirmed') ? 'Next' : 'Skip';
     $('Observations').innerHTML = factSheet.filter(r => visualLabels[r.field])
       .map(r => row(r.field,visualLabels[r.field])).join('');
-    const prompts = new Map(sellerPrompts.map(q => [q.field, q.thai]));
+    const prompts = new Map(sellerPrompts.filter(q => q.thai).map(q => [q.field, q.thai]));
     const smartFields = new Set([...prompts.keys(), ...Object.keys(componentPrompts)]);
+    if (active) smartFields.delete(active.field);
     $('Smart').hidden = false;
     $('SmartRows').innerHTML = [...smartFields].map(field =>
       (componentPrompts[field] ? '<p>' + escapeHtml(componentPrompts[field]) + '</p>' : '') +
       (prompts.has(field) ? '<p lang="th">' + escapeHtml(prompts.get(field)) + '</p>' : '') +
       row(field, manualLabels[field])).join('');
-    $('ManualRows').innerHTML = Object.entries(manualLabels).filter(([field]) => !smartFields.has(field))
+    $('ManualRows').innerHTML = Object.entries(manualLabels).filter(([field]) => field !== active?.field && !smartFields.has(field))
       .map(([field,label]) => row(field,label)).join('');
     for (const el of $('Sheet').querySelectorAll('[data-field]')) {
       const entry = factSheet.find(r => r.field === el.dataset.field);
       const input = el.querySelector('textarea'), select = el.querySelector('select');
       input.value = entry?.value || '';
+      if (el.parentElement === $('Answer')) {
+        input.setAttribute('aria-describedby', 'lsPrompt');
+        $('ConfirmNext').disabled = !input.value.trim() || state === 'excluded';
+      }
       select.value = el.dataset.state;
       select.disabled = !input.value.trim();
       input.oninput = () => {
@@ -206,6 +228,10 @@ const listing = (() => {
         input.focus();
       };
       select.onchange = () => {
+        if (el.parentElement === $('Answer')) {
+          $('ConfirmNext').disabled = !input.value.trim() || select.value === 'excluded';
+          $('Skip').textContent = select.value === 'confirmed' ? 'Next' : 'Skip';
+        }
         const previous = factSheet.find(r => r.field === el.dataset.field);
         const value = input.value.trim();
         el.dataset.state = select.value;
@@ -227,7 +253,27 @@ const listing = (() => {
     }
   }
 
+  function moveTurn(index) {
+    turn = index;
+    renderSheet();
+    $('Interview').scrollIntoView({block:'center'});
+    ($('Answer').querySelector('textarea') || $('Inspect')).focus({preventScroll:true});
+  }
+  $('Previous').onclick = () => moveTurn(turn-1);
+  $('Skip').onclick = () => moveTurn(turn+1);
+  $('ConfirmNext').onclick = () => {
+    const select = $('Answer').querySelector('select');
+    if (!select || select.disabled || select.value === 'excluded') return;
+    if (select.value !== 'confirmed') {
+      select.value = 'confirmed';
+      select.onchange();
+    }
+    moveTurn(turn+1);
+  };
   $('OpenSheet').onclick = () => {
+    const questions = interviewQuestions();
+    turn = questions.findIndex(q => !factSheet.some(r => r.field === q.field && r.status !== 'pending'));
+    if (turn < 0) turn = questions.length;
     $('SheetStatus').textContent = '';
     renderSheet();
     $('Sheet').showModal();
@@ -235,25 +281,35 @@ const listing = (() => {
   };
   $('CloseSheet').onclick = () => $('Sheet').close();
   $('Sheet').oncancel = e => { if (busy) e.preventDefault(); };
-  $('Inspect').onclick = () => run('Analyzing photos…', async () => {
+  $('Inspect').onclick = () => run('Preparing questions…', async () => {
     $('Sheet').inert = true;
-    $('SheetStatus').textContent = 'Analyzing photos… กำลังวิเคราะห์รูปภาพ';
+    $('SheetStatus').textContent = 'Preparing questions for this product…';
     try {
-      const {name, facts, fact_sheet, photo_ids} = readProduct();
-      const result = await api('/generate', {name, facts, fact_sheet, photo_ids, evidence,
-        current:{title:'',tags:[],description:''}, use_photos:true, target:'factsheet'});
-      sellerPrompts = result.prompts || [];
-      const keep = factSheet.filter(r => !r.observation || r.status !== 'pending' || r.value !== r.observation.english);
+      const {name, facts, contents, fact_sheet, photo_ids, seller_prompts} = readProduct();
+      const result = await api('/generate', {name, facts, contents, fact_sheet, photo_ids, seller_prompts, evidence,
+        current:{title:'',tags:[],description:''}, use_photos:!!photos.length, target:'interview'});
+      if (!result.prompts.length && !result.observations.length) {
+        $('SheetStatus').textContent = 'No new questions. Review your confirmed details and save your draft.';
+        return;
+      }
+      if (result.prompts.length) {
+        sellerPrompts = result.prompts;
+        turn = 0;
+      }
+      const keep = factSheet;
       const added = result.observations.filter(o => !keep.some(r => r.field === o.field)).map(o => ({
         field:o.field, value:o.english, status:'pending', observation:o, image_id:photos[o.photo-1],
       }));
       factSheet = [...added, ...keep];
-      $('SheetStatus').textContent = added.length + ' suggestions to review · ข้อเสนอแนะรอตรวจสอบ';
+      $('SheetStatus').textContent = result.prompts.length + ' questions · ' + added.length + ' photo observations to review';
       renderSheet();
       sheetCount();
       change();
     } catch (err) { $('SheetStatus').textContent = err.message; }
-    finally { $('Sheet').inert = false; }
+    finally {
+      $('Sheet').inert = false;
+      if (!$('Interview').hidden) $('Interview').scrollIntoView({block:'center'});
+    }
   });
 
   // Edit a local selection until the seller explicitly applies it.

@@ -1086,11 +1086,22 @@
         <p id="lsSheetFacts"></p>
         <p>Add optional details in English or Thai. Only confirmed rows inform the listing. After saving, use Regenerate description to apply changes.</p>
         <p lang="th">ตรวจสอบหรือแก้ไขเป็นภาษาไทยได้ เลือก “ยืนยัน” เฉพาะข้อมูลที่ถูกต้อง แล้วกด “เสร็จสิ้น” และบันทึกร่าง</p>
-        <button class="primary-btn" id="lsInspect">Analyze photos & ask · วิเคราะห์รูปและสร้างคำถาม</button>
+        <button class="primary-btn" id="lsInspect">Start guided questions</button>
         <p id="lsPhotoScope"></p>
         <p role="status" id="lsSheetStatus"></p>
+        <section id="lsInterview" hidden aria-label="Guided questions">
+          <small id="lsTurn"></small>
+          <h3 id="lsPrompt" aria-live="polite"></h3>
+          <div id="lsAnswer"></div>
+          <div class="ls-next">
+            <button id="lsPrevious" class="ghost-btn">Back</button>
+            <button id="lsSkip" class="text-btn">Skip</button>
+            <button id="lsConfirmNext" class="primary-btn">Confirm &amp; next</button>
+          </div>
+          <small>Only confirmed answers inform the listing. Choose Done and save your draft to keep your progress.</small>
+        </section>
         <section id="lsSmart" hidden>
-          <h3>Smart Confirmation · คำถามสำหรับผู้ขาย</h3>
+          <h3>Review all product details</h3>
           <p lang="th">ตอบเป็นประโยคสั้น ๆ ระบุชื่อชิ้นส่วนและหน่วยวัด ถ้าไม่แน่ใจให้เว้นว่างไว้</p>
           <div id="lsSmartRows"></div>
         </section>

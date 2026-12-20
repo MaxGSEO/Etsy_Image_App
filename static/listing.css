@@ -92,6 +92,11 @@
 #lsProviders::backdrop, #lsProposal::backdrop { background:#000a; }
 #lsSheet { margin:auto; width:min(94vw,780px); max-height:90vh; padding:0 22px 20px; background:#261c13; color:var(--text-main); border:1px solid var(--border-strong); border-radius:18px; }
 #lsSheet::backdrop { background:#000b; }
+#lsInterview { margin:16px 0 24px; padding:18px; background:#37291e; border:1px solid var(--accent); border-radius:14px; }
+#lsInterview h3 { margin:10px 0; line-height:1.4; overflow-wrap:anywhere; }
+#lsInterview small { color:var(--accent); }
+#lsInterview .ls-next { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 14px; }
+#lsInterview [hidden] { display:none; }
 #lsSheet .ls-row { position:sticky; top:0; padding:14px 0; justify-content:space-between; background:#261c13; z-index:1; }
 #lsSheet p, #lsSheetCount { margin:5px 0 12px; }
 #listingWorkspace #lsSheetFacts { white-space:pre-wrap; color:var(--text-main); }
