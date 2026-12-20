@@ -901,13 +901,13 @@
               <p>Use one verified fact per line. Start with the product and material. Add only known details such as dimensions, origin, contents, care, personalization, shipping and returns. Leave unknowns out.</p>
               <p>Choose “Build modular description” below the description. Review each section against its source. Photos, old copy and research are excluded.</p>
             </details>
-            <label>Listing models
+            <label>Tag evaluation
               <select id="lsPipeline">
-                <option value="default">Default writer</option>
-                <option value="hydrogen">Gemini 4 Hydrogen + Decision 2 for tag relevance</option>
+                <option value="default">Standard</option>
+                <option value="hydrogen">Hybrid · Decision 2 for tag relevance</option>
               </select>
             </label>
-            <label id="lsPhotoOption" hidden><input type="checkbox" id="lsUsePhotos" /> Use up to 3 original photos in Gemini. Research starts by finding visible features and checks the draft against them.</label>
+            <label id="lsPhotoOption" hidden><input type="checkbox" id="lsUsePhotos" /> Use up to 3 original photos in AI analysis. Research starts by finding visible features and checks the draft against them.</label>
             <details id="lsSearchOptions">
               <summary>Research settings · Etsy US</summary>
               <p id="lsConnection"></p>
@@ -922,7 +922,7 @@
               <label id="lsPrefixOption" hidden>Scrapier phrase (optional)<input class="text-input" id="lsPrefix" maxlength="40" placeholder="Defaults to the English search phrase" /></label>
             </details>
             <button id="lsResearch" class="primary-btn full">Research and draft</button>
-            <p id="lsCost">Two Gemini calls, or three with photo research. Up to two initial eRank batches, one adaptive batch and two history refresh batches.</p>
+            <p id="lsCost">Two AI calls, or three with photo research. Up to two initial eRank batches, one adaptive batch and two history refresh batches.</p>
             <button id="lsWrite" class="ghost-btn">Draft from facts</button>
             <p id="lsSource"></p>
           </details>
@@ -941,6 +941,17 @@
               <button class="text-btn" id="lsEditHistory">History</button>
             </div>
             <div class="le-controls">
+              <label id="lsWriterLabel" hidden>Listing writer · OpenRouter
+                <select id="lsWriter">
+                  <option value="openai/gpt-6.2-sol">GPT-6.2 Sol · Default</option>
+                  <option value="google/gemini-4-neon">Gemini 4 Neon</option>
+                  <optgroup label="Other writers">
+                    <option value="google/gemini-helium">Gemini Helium</option>
+                    <option value="anthropic/claude-opus-5.5">Claude Opus 5.5</option>
+                    <option value="minimax/minimax-m4">MiniMax M4</option>
+                  </optgroup>
+                </select>
+              </label>
               <label>Length<select id="lsLength"><option value="Short">Short · 50–80</option><option value="Standard" selected>Standard · 100–160</option><option value="Detailed">Detailed · 180–250</option></select></label>
               <label>Tone<select id="lsTone"><option>Natural</option><option>Warm</option><option>Premium</option></select></label>
             </div>
@@ -980,7 +991,7 @@
             <div class="ls-row" id="lsVerification" hidden>
               <span id="lsCoverage" role="status"></span>
               <button id="lsMeasure" class="text-btn" title="One eRank batch. Keeps the current copy.">Verify tags only</button>
-              <button id="lsFinal" class="text-btn" title="Up to one eRank batch and one Gemini call">Check tags &amp; review</button>
+              <button id="lsFinal" class="text-btn" title="Up to one eRank batch and one AI call">Check tags &amp; review</button>
             </div>
           </div>
           <div class="ls-field">

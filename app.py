@@ -1287,6 +1287,7 @@ def generate_listing(req: listings.DiscoveryRequest | listings.EditorialRequest 
     timeout = 150_000 if req.pipeline == "hydrogen" else 90_000
     provider = listings.listing_provider()
     response.headers["X-Listing-Provider"] = provider
+    response.headers["X-Listing-Model"] = listings.selected_writer(req)
     needs_decisions = req.target == "editorial" or (req.target == "review" and req.pipeline == "hydrogen")
     client = get_genai_client(api_version="v1", timeout_ms=timeout) if provider == "google" or needs_decisions else None
     return listings.write_copy(req, client)

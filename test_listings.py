@@ -253,6 +253,25 @@ class ListingsTest(unittest.TestCase):
             with self.assertRaises(l.HTTPException):
                 l.editor_options(req,["tags"],{"options":[{"tags":altered}]})
 
+    def test_editor_metric_block_and_model(self):
+        import listings as l
+        req = l.WriteRequest(name="Bell", facts="Height: 9.3 cm\nWeight: 10.9 g", current=self.fields,
+                             editor={"writer":"google/gemini-4-neon"}, target="description")
+        with patch.dict(os.environ, LISTING_PROVIDER="openrouter"):
+            self.assertEqual(l.selected_writer(req), "google/gemini-4-neon")
+        def propose(text):
+            return l.editor_options(req, ["description"], {"options":[{"description":text}]})["options"][0]
+        result = propose("A bell.")
+        self.assertIn("9.3 cm (approx. 3.66 in)", result.description)
+        self.assertIn("10.9 g (approx. 0.38 oz)", result.description)
+        self.assertFalse(l.measurement_block("Height: 3-5 cm\nWeight: 7 cm"))
+        self.assertIn("1.26 in", l.measurement_block("Height: 3,2 cm"))
+        for text in ("Height: 3.66 inches", "Weight: 9.3 g", "Price 31"):
+            with self.assertRaises(l.HTTPException):
+                propose(text)
+        req.current, req.paragraph = result, 0
+        self.assertEqual(propose("Bell.").description.count("Measurements"), 1)
+
     def test_editor_openrouter_transport_and_no_fallback(self):
         import listings as l
         import httpx
@@ -269,7 +288,7 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(result.headers["X-Listing-Provider"],"openrouter")
             self.assertEqual(result.json()["options"][0]["tags"],self.fields["tags"])
             payload = send.call_args.kwargs["json"]
-            self.assertEqual(payload["model"],"google/gemini-4-hydrogen")
+            self.assertEqual(payload["model"],"openai/gpt-6.2-sol")
             self.assertEqual(payload["response_format"]["type"],"json_schema")
             self.assertNotIn("test-only",json.dumps(payload))
             l.writer_text(l.WriteRequest.model_validate(req),None,

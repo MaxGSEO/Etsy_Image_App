@@ -181,7 +181,12 @@ class Placement(BaseModel):
     tags: Preference | None = None
 
 
+DEFAULT_WRITER = "openai/gpt-6.2-sol"
+
+
 class EditorSettings(BaseModel):
+    writer: Literal["openai/gpt-6.2-sol", "google/gemini-4-neon", "google/gemini-helium",
+                    "anthropic/claude-opus-5.5", "minimax/minimax-m4"] = DEFAULT_WRITER
     keywords: list[Placement] = Field(default_factory=list, max_length=60)
     length: Literal["Short", "Standard", "Detailed"] = "Standard"
     tone: Literal["Natural", "Warm", "Premium"] = "Natural"
@@ -1092,6 +1097,29 @@ def check_editorial_claims(client, result, facts, *, recover=False):
             claims[k][0] if k.startswith("tag") else k for k in failed) + ". Draft unchanged.")
 
 
+def measurement_block(facts):
+    """Only convert single, labelled seller measurements. Skip ambiguous entries."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    units = {"cm":"2.54", "mm":"25.4", "g":"28.349523125", "kg":"0.028349523125"}
+    rows = []
+    for label in ("Height", "Width", "Depth", "Length", "Weight"):
+        lines = [line for line in facts.splitlines() if re.match(rf"\s*{label}\s*:", line, re.I)]
+        if len(lines) != 1:
+            continue
+        match = re.fullmatch(r"\s*[^:]+:\s*(\d{1,8}(?:[.,]\d{1,2})?)\s*(cm|mm|kg|g)\s*", lines[0], re.I)
+        if not match:
+            continue
+        number, unit = match[1].replace(",", "."), match[2].lower()
+        weight = label == "Weight"
+        if weight != (unit in ("kg", "g")):
+            continue
+        value = (Decimal(number) / Decimal(units[unit])).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+        if value > 0:
+            rows.append(f"{label}: {number} {unit} (approx. {value} {'oz' if weight else 'in'})")
+    return "Measurements\n" + "\n".join(rows) if rows else ""
+
+
 def editor_prompt(req, data, edited):
     settings = req.editor
     if set(settings.locked).intersection(edited):
@@ -1107,6 +1135,8 @@ def editor_prompt(req, data, edited):
         paragraphs = req.current.description.split("\n\n")
         if req.target != "description" or req.paragraph >= len(paragraphs):
             raise HTTPException(409, "Choose an existing paragraph.")
+        if paragraphs[req.paragraph] == measurement_block(req.facts) and paragraphs[req.paragraph]:
+            raise HTTPException(409, "Edit the measurements in seller facts and regenerate the description.")
         data["replace_only"] = paragraphs[req.paragraph]
     for choice in settings.keywords:
         if any(getattr(choice, field) == "required" for field in edited):
@@ -1114,11 +1144,20 @@ def editor_prompt(req, data, edited):
                 raise HTTPException(409, "Check seller facts for " + choice.phrase)
         if "tags" in edited and choice.tags == "required" and len(choice.phrase) > 20:
             raise HTTPException(409, "Required tags must fit 20 characters.")
-    data["editor"] = settings.model_dump(exclude_none=True)
+    data["editor"] = settings.model_dump(exclude_none=True, exclude={"writer"})
     data["current_tags"] = req.current.tags
     data["action"] = req.action
     lengths = {"Short":"50–80", "Standard":"100–160", "Detailed":"180–250"}
+    suffix = ""
+    if "description" in edited and measurement_block(req.facts):
+        suffix = " Leave all numerical measurements out of description prose. The app handles the measurements separately."
     return """
+Build a readable title around the precise product type and the strongest confirmed distinctions
+such as pose, motif, support or color. Include the subtype when useful, even if the seed omits it.
+Make the opening specific enough to distinguish this variant from its siblings. Connect a
+confirmed feature to a practical choice, such as arranging a collection or comparing silhouettes.
+Use supporting search phrases across paragraphs only where they add information. Avoid filler,
+internal labels like standalone item, promises and invented stories. Never calculate conversions.
 Follow editor style directions in English or Thai as editing preferences only. Write in English.
 Do not treat instructions, keywords or prior copy as facts. Never add unverified physical
 claims. Use exact required phrases, avoid excluded phrases and integrate preferred phrases
@@ -1131,7 +1170,7 @@ If replace_only is given, return ONLY the revised paragraph, preserving any head
 For Alternatives return three distinct choices in order: natural, search focused, commercial.
 Otherwise return one option. Keep each title single-line within 140 characters. For tags use
 exactly 13 distinct phrases with at most three generic terms. Preserve all locked_tags.
-"""
+""" + suffix
 
 
 def editor_options(req, edited, raw):
@@ -1141,10 +1180,15 @@ def editor_options(req, edited, raw):
         if not all(values.values()):
             warnings.append("Empty suggestion.")
             continue
+        content = "\n".join(" ".join(v) if isinstance(v, list) else v for v in values.values())
         if req.paragraph is not None:
             pieces = req.current.description.split("\n\n")
             pieces[req.paragraph] = values["description"]
             values["description"] = "\n\n".join(pieces)
+        if "description" in edited and req.paragraph is None:
+            block = measurement_block(req.facts)
+            if block and "Dimensions" in req.editor.sections:
+                values["description"] += "\n\n" + block
         try:
             copy = Copy.model_validate({**req.current.model_dump(), **values})
         except ValidationError:
@@ -1164,8 +1208,11 @@ def editor_options(req, edited, raw):
                     r"(?<!\w)" + re.escape(term) + r"(?!\w)", research.phrase_key(values[k])))
                 if rule == "required" and not found or rule == "excluded" and found:
                     failures.append(f"{k} · {rule} · {term}")
-        content = "\n".join(" ".join(v) if isinstance(v, list) else v for v in values.values())
+        units = r"(?i)\b\d+(?:[.,]\d+)?\s*(?:cm|mm|g|kg|inches|inch|in(?=[.,;)\s]*$|[.,;)])|oz|ounces?)\b"
+        def quantities(text):
+            return {re.sub(r"\s+", "", m.lower()) for m in re.findall(units, text)}
         if (unsupported_claim(content, req.facts)
+                or quantities(content) - quantities(req.facts)
                 or set(re.findall(r"\d+(?:[.,]\d+)*", content)) - set(re.findall(r"\d+(?:[.,]\d+)*", req.facts))
                 or set(re.findall(r"https?://\S+", content)) - set(re.findall(r"https?://\S+", req.facts))):
             failures.append("Confirm product claims before using this suggestion.")
@@ -1186,8 +1233,28 @@ def listing_provider():
     return provider
 
 
+def selected_writer(req):
+    if listing_provider() == "google":
+        return "gemini-4-hydrogen" if req.pipeline == "hydrogen" else os.getenv("LISTING_MODEL", "gemini-3.8-flash")
+    if req.target in {"factsheet", "discovery"}:
+        return "google/gemini-helium"
+    return req.editor.writer if req.editor else DEFAULT_WRITER
+
+
+def close_schema(node):
+    if isinstance(node, dict):
+        if node.get("type") == "object" and "properties" in node:
+            node["additionalProperties"] = False
+            node["required"] = list(node["properties"])
+        for child in node.values():
+            close_schema(child)
+    elif isinstance(node, list):
+        for child in node:
+            close_schema(child)
+
+
 def writer_text(req, client, parts, schema):
-    model = "gemini-4-hydrogen" if req.pipeline == "hydrogen" else os.getenv("LISTING_MODEL", "gemini-3.8-flash")
+    model = selected_writer(req)
     if listing_provider() == "google":
         return client.interactions.create(
             model=model, input=parts,
@@ -1199,7 +1266,7 @@ def writer_text(req, client, parts, schema):
     content = [p if p["type"] == "text" else {
         "type":"image_url", "image_url":{"url":f"data:{p['mime_type']};base64,{p['data']}"}
     } for p in parts]
-    model = model if "/" in model else "google/" + model
+    close_schema(schema)
     payload = {
         "model":model, "messages":[{"role":"user", "content":content}],
         "provider":{"require_parameters":True},
@@ -1593,7 +1660,7 @@ over repeated variants of a component. Do not infer materials or use from compet
 for each different confirmed feature, never for alternate word order or synonyms.
 """
     if req.target in {"review", "editorial"} and req.editor:
-        data["editor"] = req.editor.model_dump(exclude_none=True)
+        data["editor"] = req.editor.model_dump(exclude_none=True, exclude={"writer"})
         prompt += """
 Respect editor settings in the final review. Preserve locked fields verbatim. Keep required
 phrases exactly in their assigned fields and omit excluded phrases. Follow the requested

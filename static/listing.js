@@ -170,7 +170,7 @@ const listing = (() => {
     };
     $('SheetFacts').textContent = $('Facts').value.trim() || 'No prior facts · ยังไม่มีข้อมูล';
     $('PhotoScope').textContent = photos.length ?
-      'Sends up to 3 original photos and confirmed facts to Gemini · ส่งรูปต้นฉบับไม่เกิน 3 รูปและข้อมูลที่ยืนยันแล้ว' :
+      'Sends up to 3 original photos and confirmed facts to AI · ส่งรูปต้นฉบับไม่เกิน 3 รูปและข้อมูลที่ยืนยันแล้ว' :
       'Add original photos first · กรุณาเพิ่มรูปต้นฉบับก่อน';
     $('Inspect').disabled = !photos.length;
     $('Observations').innerHTML = factSheet.filter(r => visualLabels[r.field])
@@ -720,6 +720,7 @@ const listing = (() => {
 
   async function refresh() {
     catalog = await api('');
+    $('WriterLabel').hidden = catalog.writer !== 'openrouter';
     void refreshEtsy();
     options($('Draft'), [['New listing', ''], ...catalog.drafts.map(d =>
       [[d.name, d.source, d.alternative_count ? d.alternative_count + ' alternatives' : '',
@@ -731,7 +732,7 @@ const listing = (() => {
       (catalog.erank ? 'eRank via ChatGPT on this computer. Research uses your eRank quota.' :
         'Codex is missing. Open Studio on the computer with the signed-in ChatGPT eRank connector.') : catalog.erank ?
       'eRank configured. One search uses related terms, one batch, ranked results and up to five listing details.' :
-      'eRank is not connected. Import a dossier or draft from seller facts with Gemini.';
+      'eRank is not connected. Import a dossier or draft from seller facts with AI.';
     $('ReverseOption').hidden = !catalog.scrapier;
     $('AutocompleteOption').hidden = !catalog.scrapier;
     $('Editorial').textContent = catalog.erank ? 'Final editorial review · ตรวจทาน' : 'Create or review from confirmed facts · สร้างหรือตรวจทานจากข้อมูลที่ยืนยันแล้ว';
@@ -757,7 +758,7 @@ const listing = (() => {
     $('Review').querySelector('ul').innerHTML = questions.map(q => '<li>' + escapeHtml(q) + '</li>').join('');
     $('Review').querySelector('summary').textContent = 'Before publishing · ' + questions.length;
     $('Source').textContent = (evidence.keywords.length ? 'Uses saved evidence. ' : '') +
-      (catalog.writer === 'openrouter' ? 'Writing uses Gemini via OpenRouter. Decision 2 uses Google directly. ' :
+      (catalog.writer === 'openrouter' ? 'Writing uses OpenRouter. Decision 2 uses Google directly. ' :
         'Writing uses the Gemini API. ') + 'Only include photos you want to send.';
     $('Write').textContent = evidence.keywords.length ? 'Draft with saved research' : 'Draft from facts';
     $('Meta').textContent = 'Etsy US · English  /  ' + evidence.source +
@@ -1733,7 +1734,7 @@ const listing = (() => {
         error('Adaptive research unavailable. Continuing with verified tags. ' + err.message);
       }
     }
-    progress('Reviewing the listing with Gemini…');
+    progress('Reviewing the listing…');
     const request = {...product, editor:settings(), review_id:id || (initialSaveId ||= crypto.randomUUID()), current: before, target: 'review', optimize: $('Optimize').checked, use_photos: $('UsePhotos').checked};
     const canExpand = $('Adaptive').checked && evidence.source === 'eRank' &&
       !evidence.keywords.some(r => ['V5 supplement','V6 supplement','V7 supplement','V8 supplement','V9 supplement','V10 supplement','V11 supplement','V12 supplement','V13 supplement'].includes(r.source)) && evidence.keywords.length < 60;
@@ -1807,7 +1808,7 @@ const listing = (() => {
     }
     const {name, facts, fact_sheet} = readProduct();
     pendingReview = null;
-    proposal = await api('/generate', {name, facts, fact_sheet, target: 'modules', current: readCopy()});
+    proposal = await api('/generate', {name, facts, fact_sheet, target: 'modules', editor:settings(), current: readCopy()});
     $('ProposalTitle').textContent = 'Review description sections';
     $('Comparison').hidden = false;
     $('Comparison').textContent = 'Check each section against the seller’s facts. Only selected sections will form the new description. Title and tags stay unchanged.';
@@ -1825,7 +1826,7 @@ const listing = (() => {
   const locks = [...workspace.querySelectorAll('[data-lock-copy]')];
   let directives = new Map(), editUndo = [], editPreview = null;
   function settings() {
-    return {keywords:[...directives.values()], length:$('Length').value, tone:$('Tone').value,
+    return {writer:$('Writer').value, keywords:[...directives.values()], length:$('Length').value, tone:$('Tone').value,
       instructions:$('Directions').value, locked:locks.filter(x=>x.checked).map(x=>x.dataset.lockCopy),
       sections:[...$('Sections').querySelectorAll('input:checked')].map(x=>x.value)};
   }
@@ -1833,6 +1834,7 @@ const listing = (() => {
     directives = new Map((editor.keywords || []).map(x=>[key(x.phrase),x]));
     editUndo = [];
     $('UndoEdit').disabled = true;
+    $('Writer').value = editor.writer || 'openai/gpt-6.2-sol';
     $('Length').value = editor.length || 'Standard';
     $('Tone').value = editor.tone || 'Natural';
     $('Directions').value = editor.instructions || '';
@@ -1898,7 +1900,7 @@ const listing = (() => {
     if(fields.some(k=>item[k])) directives.set(term,item); else directives.delete(term);
     change('keyword preferences');editorCoverage();
   };
-  for(const node of [$('Length'),$('Tone'),$('Sections'),$('Directions'),...locks]) {
+  for(const node of [$('Writer'),$('Length'),$('Tone'),$('Sections'),$('Directions'),...locks]) {
     node.addEventListener('input',()=>change('editor settings'));
   }
 
@@ -2017,9 +2019,9 @@ const listing = (() => {
       if (target === 'review') {
         proposal = await finalReview(product, current);
       } else {
-        progress('Writing with Gemini…');
+        progress('Writing listing…');
         const input = textOnly && stale ? {...product, evidence: emptyEvidence()} : product;
-        proposal = await api('/generate', {...input, current, target, use_photos: $('UsePhotos').checked});
+        proposal = await api('/generate', {...input, current, target, editor:target==='all'?settings():undefined, use_photos: $('UsePhotos').checked});
         if (withSearch) evidence.alternatives = proposal.alternatives || [];
         if (!fields.some(name => current[name].length)) {
           apply(names, withSearch);
