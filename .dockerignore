@@ -10,3 +10,4 @@ studio.db-wal
 studio.db-shm
 .erank.*
 run.bat
+.studio-chatgpt.*

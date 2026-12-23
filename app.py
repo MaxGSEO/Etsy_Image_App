@@ -9,7 +9,7 @@ import time
 import uuid
 import zipfile
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, get_args
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).with_name(".env"))
 import db
 import listings
+import chatgpt_plan
 import etsy_drafts
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -54,6 +55,14 @@ ESTIMATED_ENHANCE_COST_USD = 0.003
 
 app = FastAPI(title="Etsy Image Studio — Nano Banana 3", version="1.0.0")
 
+app.include_router(chatgpt_plan.router)
+
+
+@app.get("/api/listings/model-options")
+def model_options(request: Request):
+    return {"provider": listings.listing_provider(), "local": bool(chatgpt_plan.local(request))}
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -83,7 +92,17 @@ def _is_authenticated(request: Request) -> bool:
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    if request.url.path.startswith(("/api/listings", "/api/etsy")):
+    model_request = request.url.path in {"/api/listings/generate", "/api/enhance-prompt",
+                                         "/api/refine-edit-prompt", "/api/analyze-components"}
+    if model_request:
+        model = request.headers.get("x-studio-model", "")
+        if model and model not in get_args(listings.Writer) and not model.startswith("chatgpt/"):
+            return JSONResponse(status_code=422, content={"detail":"Unknown Studio model."})
+        try:
+            chatgpt_plan.bind(request, model)
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail":exc.detail})
+    if model_request or request.url.path.startswith(("/api/listings", "/api/etsy")):
         origin = request.headers.get("origin")
         allowed = {str(request.base_url).rstrip("/")}
         domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
@@ -519,7 +538,7 @@ def health():
         "token_configured": token_ok,
         "token_source": token_source,
         "image_model": IMAGE_MODEL,
-        "vision_model": VISION_MODEL,
+        "vision_model": VISION_MODEL if listings.listing_provider() == "google" else listings.DEFAULT_WRITER,
     }
 
 
@@ -658,6 +677,21 @@ async def generate_image(
     return record
 
 
+def vision_text(parts, schema=None, timeout=90):
+    if listings.listing_provider() != "google":
+        return listings.routed_text(chatgpt_plan.selection.get() or listings.DEFAULT_WRITER, parts, schema, timeout)
+    client = get_genai_client(api_version="v1", timeout_ms=timeout*1000)
+    options = {}
+    if schema:
+        options["response_format"] = {"type":"text", "mime_type":"application/json", "schema":schema}
+    try:
+        result = client.interactions.create(model=VISION_MODEL, input=parts,
+                    generation_config={"thinking_level":"low"}, **options)
+        return (result.output_text or "").strip()
+    except Exception:
+        raise HTTPException(502, "Gemini analysis failed.") from None
+
+
 @app.post("/api/enhance-prompt")
 async def enhance_prompt(
     prompt: str = Form(...),
@@ -748,24 +782,14 @@ async def enhance_prompt(
         )
     input_items.append({"type": "text", "text": instruction})
 
-    client = get_genai_client(api_version="v1", timeout_ms=90_000)
-    try:
-        interaction = client.interactions.create(
-            model=VISION_MODEL,
-            input=input_items,
-            generation_config={"thinking_level": "low"},
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Magic Prompt error: {exc}")
-
-    enhanced = (getattr(interaction, "output_text", None) or "").strip()
+    enhanced = vision_text(input_items)
     if not enhanced:
         raise HTTPException(status_code=502, detail="Magic Prompt returned an empty response.")
 
     return {
         "enhanced_prompt": enhanced,
         "references_inspected": len(ordered_refs),
-        "estimated_cost_usd": ESTIMATED_ENHANCE_COST_USD,
+        "estimated_cost_usd": ESTIMATED_ENHANCE_COST_USD if listings.listing_provider() == "google" else None,
     }
 
 
@@ -797,26 +821,14 @@ def refine_edit_prompt(req: RefineEditPromptRequest):
         "Output ONLY the final instruction text with no quotes, no markdown, and no preamble."
     )
 
-    client = get_genai_client(api_version="v1", timeout_ms=90_000)
-    try:
-        interaction = client.interactions.create(
-            model=VISION_MODEL,
-            input=[
-                {"type": "image", "mime_type": "image/png", "data": b64_img},
-                {"type": "text", "text": instruction},
-            ],
-            generation_config={"thinking_level": "low"},
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Prompt refine error: {exc}")
-
-    enhanced = (getattr(interaction, "output_text", None) or "").strip()
+    enhanced = vision_text([{"type":"image", "mime_type":"image/png", "data":b64_img},
+                            {"type":"text", "text":instruction}])
     if not enhanced:
         raise HTTPException(status_code=502, detail="Prompt refine returned an empty response.")
 
     return {
         "enhanced_prompt": enhanced,
-        "estimated_cost_usd": 0.002,
+        "estimated_cost_usd": 0.002 if listings.listing_provider() == "google" else None,
     }
 
 
@@ -853,29 +865,9 @@ def analyze_components(req: AnalyzeRequest):
         "Be highly accurate on polygon and anchor coordinates so they align tightly with the object pixels."
     )
 
-    client = get_genai_client(api_version="v1", timeout_ms=120_000)
-    try:
-        interaction = client.interactions.create(
-            model=VISION_MODEL,
-            input=[
-                {"type": "text", "text": prompt},
-                {
-                    "type": "image",
-                    "mime_type": "image/png",
-                    "data": b64_img,
-                },
-            ],
-            response_format={
-                "type": "text",
-                "mime_type": "application/json",
-                "schema": SceneComponentsResponse.model_json_schema(),
-            },
-            generation_config={"thinking_level": "low"},
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Component analysis error: {exc}")
-
-    raw_json = getattr(interaction, "output_text", None)
+    raw_json = vision_text([{"type":"text", "text":prompt},
+                            {"type":"image", "mime_type":"image/png", "data":b64_img}],
+                           SceneComponentsResponse.model_json_schema(), 120)
     if not raw_json:
         raise HTTPException(status_code=502, detail="Empty response from component analysis.")
 
@@ -915,7 +907,7 @@ def analyze_components(req: AnalyzeRequest):
         "image_id": req.image_id,
         "components": enriched,
         "cached": False,
-        "estimated_cost_usd": ESTIMATED_SELECT_COST_USD,
+        "estimated_cost_usd": ESTIMATED_SELECT_COST_USD if listings.listing_provider() == "google" else None,
     }
 
 

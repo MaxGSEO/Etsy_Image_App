@@ -1,3 +1,81 @@
+// Model choice belongs to this tab. Opening an old draft must never raise the price.
+const studioModel = (() => {
+  const el = id => document.getElementById(id);
+  const select = el('lsWriter'), login = el('planLogin'), plans = el('planModels');
+  const defaultWriter = select.value;
+  let connected = false;
+
+  function describe() {
+    el('modelSource').textContent = select.value.startsWith('chatgpt/') ? 'ChatGPT plan usage' :
+      select.value ? 'OpenRouter · paid' : 'Google API';
+  }
+  select.addEventListener('change', describe);
+
+  async function account(action) {
+    const res = await fetch('/api/listings/chatgpt/' + action, {method:'POST'});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'ChatGPT connection failed.');
+    return data;
+  }
+
+  function update(data) {
+    const previous = select.value;
+    connected = data.connected;
+    plans.replaceChildren(...Object.entries(data.models).map(([id, name]) => new Option(name, 'chatgpt/' + id)));
+    plans.hidden = !connected;
+    if ([...select.options].some(o => o.value === previous)) select.value = previous;
+    login.textContent = connected ? 'Disconnect ChatGPT' : 'Continue with ChatGPT';
+    login.hidden = false;
+    describe();
+  }
+
+  login.onclick = async () => {
+    login.disabled = true;
+    const popup = connected ? null : window.open('about:blank', '_blank');
+    try {
+      if (connected) {
+        update(await account('disconnect'));
+        showToast('ChatGPT disconnected. Check your selected model before continuing.');
+      } else {
+        if (!popup) throw new Error('Allow pop-ups to sign in with ChatGPT.');
+        popup.opener = null;
+        popup.location.replace((await account('start')).url);
+        for (let i=0; i<300; i++) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          const data = await account('session');
+          if (data.connected) {
+            update(data);
+            showToast('ChatGPT connected. Select a ChatGPT plan model to use it.');
+            return;
+          }
+          if (popup.closed) break;
+        }
+        throw new Error('ChatGPT sign-in was not completed.');
+      }
+    } catch (error) {
+      showToast(error.message, true);
+    } finally {
+      login.disabled = false;
+    }
+  };
+
+  async function init() {
+    const res = await fetch('/api/listings/model-options');
+    if (!res.ok) throw new Error('Check Studio model configuration.');
+    const options = await res.json();
+
+    if (options.provider === 'google') el('routerModels').replaceWith(new Option('Google API', ''));
+    el('modelBar').hidden = false;
+    describe();
+    if (options.local) update(await account('session'));
+  }
+  init().catch(error => { el('modelBar').hidden = false; el('modelSource').textContent = error.message; });
+  return {
+    headers: () => select.value ? {'X-Studio-Model':select.value} : {},
+    savedWriter: () => select.value && !select.value.startsWith('chatgpt/') ? select.value : defaultWriter,
+  };
+})();
+
 // Listing mode shares the Studio gallery, upload endpoint, and review database.
 const listing = (() => {
   const $ = id => document.getElementById('ls' + id);
@@ -37,7 +115,7 @@ const listing = (() => {
     let res;
     try {
       res = await fetch('/api/listings' + path, body === undefined ? {} : {
-        method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+        method, headers: {'Content-Type': 'application/json', ...(path === '/generate' ? studioModel.headers() : {})}, body: JSON.stringify(body),
       });
     } catch {
       throw new Error('Studio could not be reached. Keep this tab open and retry when the connection returns.');
@@ -804,7 +882,6 @@ const listing = (() => {
 
   async function refresh() {
     catalog = await api('');
-    $('WriterLabel').hidden = catalog.writer !== 'openrouter';
     void refreshEtsy();
     options($('Draft'), [['New listing', ''], ...catalog.drafts.map(d =>
       [[d.name, d.source, d.alternative_count ? d.alternative_count + ' alternatives' : '',
@@ -842,8 +919,7 @@ const listing = (() => {
     $('Review').querySelector('ul').innerHTML = questions.map(q => '<li>' + escapeHtml(q) + '</li>').join('');
     $('Review').querySelector('summary').textContent = 'Before publishing · ' + questions.length;
     $('Source').textContent = (evidence.keywords.length ? 'Uses saved evidence. ' : '') +
-      (catalog.writer === 'openrouter' ? 'Writing uses OpenRouter. Decision 2 uses Google directly. ' :
-        'Writing uses the Gemini API. ') + 'Only include photos you want to send.';
+      'Only include photos you want to send to the selected model.';
     $('Write').textContent = evidence.keywords.length ? 'Draft with saved research' : 'Draft from facts';
     $('Meta').textContent = 'Etsy US · English  /  ' + evidence.source +
       (evidence.date ? ' · ' + evidence.date : '') + (stale ? ' · Check research against edited facts' : '');
@@ -1910,7 +1986,7 @@ const listing = (() => {
   const locks = [...workspace.querySelectorAll('[data-lock-copy]')];
   let directives = new Map(), editUndo = [], editPreview = null;
   function settings() {
-    return {writer:$('Writer').value, keywords:[...directives.values()], length:$('Length').value, tone:$('Tone').value,
+    return {writer:studioModel.savedWriter(), keywords:[...directives.values()], length:$('Length').value, tone:$('Tone').value,
       instructions:$('Directions').value, locked:locks.filter(x=>x.checked).map(x=>x.dataset.lockCopy),
       sections:[...$('Sections').querySelectorAll('input:checked')].map(x=>x.value)};
   }
@@ -1918,7 +1994,6 @@ const listing = (() => {
     directives = new Map((editor.keywords || []).map(x=>[key(x.phrase),x]));
     editUndo = [];
     $('UndoEdit').disabled = true;
-    $('Writer').value = editor.writer || 'openai/gpt-6.2-sol';
     $('Length').value = editor.length || 'Standard';
     $('Tone').value = editor.tone || 'Natural';
     $('Directions').value = editor.instructions || '';

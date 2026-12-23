@@ -19,7 +19,7 @@ class ListingsTest(unittest.TestCase):
         cls.stack = ExitStack()
         cls.addClassCleanup(cls.stack.close)
         directory = cls.stack.enter_context(tempfile.TemporaryDirectory())
-        cls.stack.enter_context(patch.dict(os.environ, DATA_DIR=directory, APP_PASSWORD="", ERANK_ACCESS_TOKEN="", ERANK_VIA_CHATGPT="",
+        cls.stack.enter_context(patch.dict(os.environ, DATA_DIR=directory, LISTING_PROVIDER="google", APP_PASSWORD="", ERANK_ACCESS_TOKEN="", ERANK_VIA_CHATGPT="",
                                           SESSION_SECRET="test-only", ERANK_REDIRECT_URI="http://testserver/api/listings/callback"))
         import app
         cls.app = app
@@ -273,6 +273,80 @@ class ListingsTest(unittest.TestCase):
         req.current, req.paragraph = result, 0
         self.assertEqual(propose("Bell.").description.count("Measurements"), 1)
 
+    def test_model_header_and_default(self):
+        import httpx
+        import listings as l
+        with patch.dict(os.environ, OPENROUTER_API_KEY="test-only"), patch.object(l.httpx, "post") as send:
+            del os.environ["LISTING_PROVIDER"]
+            send.return_value = httpx.Response(200, json={"choices":[
+                {"finish_reason":"stop","message":{"content":"Enhanced"}}]})
+            for model in ["google/gemini-4-neon", "google/gemini-4-carbon", "anthropic/claude-sonnet-5.6",
+                          "minimax/minimax-m4", "openai/gpt-6.2-sol", ""]:
+                res = self.client.post("/api/enhance-prompt", data={"prompt":"Wood"},
+                                       headers={"X-Studio-Model":model})
+                self.assertEqual(res.status_code, 200, res.text)
+                payload = send.call_args.kwargs["json"]
+                self.assertEqual(payload["model"], model or "google/gemini-helium")
+                self.assertNotIn("response_format", payload)
+            for model in ["random/model", "chatgpt/gpt-6.2-sol"]:
+                res = self.client.post("/api/enhance-prompt", data={"prompt":"Wood"},
+                                       headers={"X-Studio-Model":model})
+                self.assertIn(res.status_code, (403,422))
+            self.assertEqual(send.call_count, 6)
+
+    def test_local_plan_session_and_stream(self):
+        import chatgpt_plan as plan
+        from urllib.parse import parse_qs, urlsplit
+        base = "http://127.0.0.1:8000"
+        prefix = "/api/listings/chatgpt/"
+        with patch.dict(os.environ, STUDIO_LOCAL_CHATGPT="1", RAILWAY_ENVIRONMENT=""), \
+                patch.dict(plan._active, clear=True), patch.dict(plan._pending, clear=True), \
+                TestClient(self.app.app, base_url=base, client=("127.0.0.1", 1234),
+                           headers={"origin":base}) as browser, \
+                patch.object(plan.httpx,"post") as post, patch.object(plan.httpx,"get") as get, \
+                patch.object(plan.jwt,"PyJWKClient"), patch.object(plan.jwt,"decode") as decode, \
+                patch.object(plan.httpx,"stream") as stream:
+            self.assertEqual(self.client.post(prefix+"start").status_code,403)
+            url = browser.post(prefix+"start").json()["url"]
+            params = parse_qs(urlsplit(url).query)
+            self.assertEqual(params["client_id"], ["dynamic_agent_client"])
+            self.assertEqual(params["code_challenge_method"], ["S256"])
+            callback = params["redirect_uri"][0]
+            args = dict(state="wrong", code="sample", client_id="issued")
+            self.assertEqual(browser.get(callback, params=args).status_code,400)
+            post.assert_not_called()
+            args["state"] = params["state"][0]
+            post.return_value.json.return_value = dict(scope=plan.SCOPES, id_token="identity",
+                access_token="access-secret",refresh_token="refresh-secret",expires_in=3600)
+            decode.return_value = {"sub":"person","nonce":params["nonce"][0]}
+            get.return_value.json.return_value = {"models":[
+                dict(slug="gpt-6.2-sol", display_name="Sol", visibility="list"),
+                dict(slug="other", display_name="Other", visibility="hidden")]}
+            self.assertEqual(browser.get(callback,params=args).status_code,200)
+            self.assertEqual(browser.get(callback,params=args).status_code,400)
+            self.assertEqual(browser.post(prefix+"session").json(),
+                             {"connected":True,"models":{"gpt-6.2-sol":"Sol"}})
+            response = stream.return_value.__enter__.return_value
+            delta = 'data: {"type":"response.output_text.delta","delta":"Enhanced"}'
+            response.iter_lines.return_value = [delta, 'data: {"type":"response.completed"}']
+            def call(model="gpt-6.2-sol"):
+                return browser.post("/api/enhance-prompt", data={"prompt":"Wood"},
+                                    headers={"X-Studio-Model":"chatgpt/"+model})
+            self.assertEqual(call("other").status_code,403)
+            self.assertEqual(call().json()["enhanced_prompt"],"Enhanced")
+            payload = stream.call_args.kwargs["json"]
+            self.assertEqual(payload["model"],"gpt-6.2-sol")
+            self.assertTrue(payload["stream"])
+            self.assertFalse(payload["store"])
+            response.iter_lines.return_value = [delta]
+            self.assertEqual(call().status_code,502)
+            self.assertEqual(post.call_count,1)
+            self.assertEqual(browser.post(prefix+"disconnect").status_code,200)
+            self.assertEqual(call().status_code,403)
+            again = parse_qs(urlsplit(browser.post(prefix+"start").json()["url"]).query)
+            self.assertEqual(again["client_id"],["issued"])
+            self.assertEqual(again["ext_agent_host_id"], params["ext_agent_host_id"])
+
     def test_editor_openrouter_transport_and_no_fallback(self):
         import listings as l
         import httpx
@@ -289,7 +363,7 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(result.headers["X-Listing-Provider"],"openrouter")
             self.assertEqual(result.json()["options"][0]["tags"],self.fields["tags"])
             payload = send.call_args.kwargs["json"]
-            self.assertEqual(payload["model"],"openai/gpt-6.2-sol")
+            self.assertEqual(payload["model"],"google/gemini-helium")
             self.assertEqual(payload["response_format"]["type"],"json_schema")
             self.assertNotIn("test-only",json.dumps(payload))
             l.writer_text(l.WriteRequest.model_validate(req),None,

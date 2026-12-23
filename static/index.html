@@ -64,6 +64,23 @@
         </button>
       </div>
     </header>
+    <div class="model-bar" id="modelBar" hidden>
+      <label for="lsWriter">Text &amp; vision</label>
+      <select id="lsWriter">
+        <optgroup id="routerModels" label="OpenRouter · paid">
+          <option value="google/gemini-helium">Gemini Helium · Default</option>
+          <option value="google/gemini-4-neon">Gemini 4 Neon</option>
+          <option value="google/gemini-4-carbon">Gemini 4 Carbon</option>
+          <option value="minimax/minimax-m4">MiniMax M4</option>
+          <option value="anthropic/claude-sonnet-5.6">Claude Sonnet 5.6</option>
+          <option value="openai/gpt-6.2-sol">GPT-6.2 Sol</option>
+        </optgroup>
+        <optgroup id="planModels" label="ChatGPT plan" hidden></optgroup>
+      </select>
+      <button class="ghost-btn" type="button" id="planLogin" hidden>Continue with ChatGPT</button>
+      <span id="modelSource" role="status"></span>
+      <span>Image generation and Decision 2 use Google separately.</span>
+    </div>
 
     <!-- Main Editor Workspace -->
     <main id="editorWorkspace" class="workspace">
@@ -155,7 +172,7 @@
               <label for="genPrompt">Generation Prompt</label>
               <div class="magic-inline-controls">
                 <button id="btnUndoMagicGen" type="button" class="mini-link-btn muted hidden" title="Restore original prompt">Undo</button>
-                <button id="btnMagicPrompt" type="button" class="magic-btn" title="Expand a brief idea (any language) into a studio-grade English prompt using your attached references (~$0.003)">
+                <button id="btnMagicPrompt" type="button" class="magic-btn" title="Expand a brief idea (any language) into a studio-grade English prompt using your attached references">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
                   <span>Magic Prompt</span>
                 </button>
@@ -266,7 +283,7 @@
                 <label for="componentPrompt">How would you like to edit this component?</label>
                 <div class="magic-inline-controls">
                   <button id="btnUndoMagicComp" type="button" class="mini-link-btn muted hidden" title="Restore original note">Undo</button>
-                  <button id="btnRefineCompPrompt" type="button" class="magic-btn" title="Refine your rough edit note into a precise English instruction for Nano Banana 3 (~$0.002)">
+                  <button id="btnRefineCompPrompt" type="button" class="magic-btn" title="Refine your rough edit note into a precise English instruction for Nano Banana 3">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
                     <span>Refine</span>
                   </button>
@@ -941,17 +958,6 @@
               <button class="text-btn" id="lsEditHistory">History</button>
             </div>
             <div class="le-controls">
-              <label id="lsWriterLabel" hidden>Listing writer · OpenRouter
-                <select id="lsWriter">
-                  <option value="openai/gpt-6.2-sol">GPT-6.2 Sol · Default</option>
-                  <option value="google/gemini-4-neon">Gemini 4 Neon</option>
-                  <optgroup label="Other writers">
-                    <option value="google/gemini-helium">Gemini Helium</option>
-                    <option value="anthropic/claude-opus-5.5">Claude Opus 5.5</option>
-                    <option value="minimax/minimax-m4">MiniMax M4</option>
-                  </optgroup>
-                </select>
-              </label>
               <label>Length<select id="lsLength"><option value="Short">Short · 50–80</option><option value="Standard" selected>Standard · 100–160</option><option value="Detailed">Detailed · 180–250</option></select></label>
               <label>Tone<select id="lsTone"><option>Natural</option><option>Warm</option><option>Premium</option></select></label>
             </div>
@@ -1215,8 +1221,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/listing.js?v=keywords-8"></script>
+  <script src="/static/listing.js?v=models-1"></script>
   <script src="/static/pod.js?v=3"></script>
-  <script src="/static/app.js?v=pod-2"></script>
+  <script src="/static/app.js?v=models-1"></script>
 </body>
 </html>

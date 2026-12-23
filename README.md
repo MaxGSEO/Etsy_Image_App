@@ -1,6 +1,6 @@
 # Etsy Image Studio — Nano Banana 3
 
-Interactive product photography studio powered by Google Gemini **Nano Banana 3** (`gemini-nano-banana-3`) and **Gemini 4 Hydrogen** (`gemini-4-hydrogen`).
+Interactive product photography studio powered by Google Gemini **Nano Banana 3** (`gemini-nano-banana-3`) with selectable text and vision models.
 
 ## Features
 
@@ -11,6 +11,18 @@ Interactive product photography studio powered by Google Gemini **Nano Banana 3*
   - **PNG Cutout:** One-click transparent RGBA extraction of any selected component.
 - **Manual Brush Mask & Global Edit:** Refine component masks or paint freehand masks directly on the canvas, plus global lighting/upscaling edits.
 - **Persistent SQLite Versioning & Team Approval Gallery:** Every upload, generation, and edit is saved in SQLite (`studio.db`) with version lineage (`v1 → v2 → v3`), component-detection caching, team flags (`Flag for Team`), approval toggles (`OK`), 1–3 star ratings, team notes, and a keyboard-driven Lightbox presentation view.
+
+## Text and vision models
+
+Set `OPENROUTER_API_KEY` in the server environment or local ignored `.env` and restart Studio. With a key, **Text & vision** starts on Gemini Helium. The other paid choices are Gemini 4 Neon, Gemini 4 Carbon, MiniMax M4, Claude Sonnet 5.6 and GPT-6.2 Sol. Opening a saved draft keeps the current tab selection. Reloading resets it. Set `LISTING_PROVIDER=google` to keep direct Google as the default, or `openrouter` to require the OpenRouter key. Without a key or explicit provider Studio retains direct Google.
+
+The selection covers listing generation, interviews, discovery, reviews, Magic Prompt, edit prompt refinement and new component analysis. Cached components can be reused. Only send photos and product details you intend to share with the selected provider. OpenRouter uses chat completions with image data URLs and strict JSON schemas for structured tasks. A failed model request stops without switching providers. Image generation, editing, cutouts and Decision 2 still require Google credentials and can incur separate charges. The image cost badge excludes text and vision usage.
+
+### Local ChatGPT plan
+
+Use `run.bat` on Windows or set `STUDIO_LOCAL_CHATGPT=1` and run a single Uvicorn worker bound to `127.0.0.1` with `--no-access-log`. Open Studio at `http://127.0.0.1:8000`. Choose **Continue with ChatGPT**, approve plan access in the browser and select a model under **ChatGPT plan**. The OpenRouter GPT option always uses paid OpenRouter credits. The plan picker reflects the models returned for your account. Signing in leaves the current selection unchanged.
+
+This is a single-user local connection. Keep it off public hosts and reverse proxies. The [local OAuth flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses PKCE, a loopback callback, validated ID tokens and a browser-specific HttpOnly session. Studio keeps access and refresh tokens in memory. Restarting the server requires signing in again. A host identifier, issued client ID and hashed account identifier remain in `.studio-chatgpt.json` under DATA_DIR for reconnecting the same account. Use **Disconnect ChatGPT** before stopping Studio to revoke the session or manage access in ChatGPT settings. Railway is excluded. [OpenAI documents separate requirements for hosted apps](https://developers.openai.com/siwc/token-sharing-open-source).
 
 ## Local Quickstart
 
@@ -50,7 +62,7 @@ For Railway use a persistent DATA_DIR, APP_PASSWORD, ERANK_CLIENT_ID, ERANK_REDI
 
 ### Research workflow
 
-After checking tags and building the modular copy, use **Final editorial review**. The selected writer edits the whole listing against confirmed Thai or English facts. It receives the existing copy as editable text and a restricted list of previously checked tags with their saved metrics. It does not receive the original photos, rejected observations or past photo analysis. No new market research is run. Eligibility, duplicate families, intent coverage and source quotes are checked locally. A separate Gemini Decision 2 batch checks the title, each tag and each section for support. These model checks still need seller review. Both calls use Google quota.
+After checking tags and building the modular copy, use **Final editorial review**. The selected writer edits the whole listing against confirmed Thai or English facts. It receives the existing copy as editable text and a restricted list of previously checked tags with their saved metrics. It does not receive the original photos, rejected observations or past photo analysis. No new market research is run. Eligibility, duplicate families, intent coverage and source quotes are checked locally. A separate Gemini Decision 2 batch checks the title, each tag and each section for support. These model checks still need seller review. Decision 2 always uses Google quota. The writer uses the selected provider.
 
 Compare the previous listing, changed tags and section sources before applying the three fields together. Save a revision to retain the earlier text and source links. The portfolio scores refer to the pre-edit selection. If a change to the fact sheet has invalidated the research review, run **Check tags & review** first.
 
@@ -71,7 +83,7 @@ Open **Listing** or go directly to [the local editor](http://127.0.0.1:8000/#lis
 1. Open **Product details**, enter the product name, specify what ships and enter confirmed facts in Thai or English. Keep costs and private customer information out of the notes. A photo added here also enters the Studio gallery. Removing a reference leaves its gallery entry intact.
 2. Choose **Draft from facts** or **Draft with saved research** to write with Gemini. If connected, **Research and draft** collects current Etsy US evidence first. Supply a short English seed if the product name is Thai or longer than 40 characters. Optionally add up to five Etsy listing URLs or IDs. Live collection consumes provider quota. Extra autocomplete is opt-in. Research runs on demand.
 3. Click a tag or **View research** to check placements and sources. Monthly searches marked Unknown are unmeasured. Ranked offers are discovery examples, with asking prices in the returned currency. Check their relevance before using a term.
-4. Edit the title, tags and description. Use **Suggest changes** to review one field or both text fields. Each generation sends product facts, current text and the relevant research context to Gemini. Photos are excluded by default. The photo option includes the first three references. Writing may incur model charges, separate from the existing image cost estimate.
+4. Edit the title, tags and description. Use **Suggest changes** to review one field or both text fields. Each generation sends product facts, current text and the relevant research context to the selected writer. Photos are excluded by default. The photo option includes the first three references. Writing may incur model charges, separate from the existing image cost estimate.
 5. Save manually with **Save draft**. Opening an older revision and saving creates a new revision. **Copy all** and **Download text** return plain title, comma-separated tags and description. Use the individual copy buttons for Etsy. Review the warnings, dimensions, contents, sourcing and shipping before publishing manually. Studio does not publish.
 
 ### Setup
@@ -88,7 +100,7 @@ Use Python 3.11+ and install the updated requirements. The optional project-root
 | ERANK_ACCESS_TOKEN | Optional operator-provided bearer token. Takes precedence over the OAuth connection and requires manual renewal. |
 | SCRAPIER_API_KEY | Optional key enabling one paid US autocomplete request per selected run. |
 
-In Listing models, select Gemini 4 Hydrogen before starting research to use it for photo analysis, writing and review. During final review, Gemini Decision 2 independently classifies checked phrases using the seller input and the same optional photos through Google's Decisions API. Skip excludes a phrase. Core and Detail precede Broad. Product fit exclusions still apply. An incomplete decision batch stops review. Accepted reviews retain the model selection and per-tag decisions.
+Choose Hybrid under Tag evaluation to add Decision 2 to tag review. During final review, Gemini Decision 2 independently classifies checked phrases using the seller input and the same optional photos through Google's Decisions API. Skip excludes a phrase. Core and Detail precede Broad. Product fit exclusions still apply. An incomplete decision batch stops review. Accepted reviews retain the evaluation pipeline and per-tag decisions.
 
 When multiple distinct 13-tag sets are possible, one additional Decision 2 batch compares the original selection and up to four alternatives. The selector preserves the first representative of each intent and varies the remaining slots using search evidence, word overlap and product relevance. Decision 2 evaluates fit, demand, coverage, commercial opportunity and overall balance separately. Every set appears in each option position. Mean overall preference determines the winner. Open Tag portfolio to see changes and scores.
 

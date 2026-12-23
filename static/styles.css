@@ -1515,3 +1515,15 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   .dual-cards { grid-template-columns: 1fr; }
   #stageImage, .compare-overlay { max-width: calc(100vw - 455px); }
 }
+
+.model-bar:not([hidden]) {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:7px 3%;
+  background:#211c17; color:#d6c9bb; font-size:12px; border-bottom:1px solid #ffffff15;
+}
+.model-bar select {
+  width:auto;
+  background:#302921; color:#fff3de; border:1px solid #796044; border-radius:7px;
+  padding:6px 9px; max-width:100%; font:inherit;
+}
+.model-bar #modelSource { color:#f1c892; }
+.model-bar button[hidden] { display:none; }

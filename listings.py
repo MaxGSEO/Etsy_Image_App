@@ -21,6 +21,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 import db
+import chatgpt_plan
 import research
 from market.snapshot import RESEARCH_MEDIA_PREFIX
 from market.storage import SnapshotStore
@@ -197,12 +198,14 @@ class Placement(BaseModel):
     tags: Preference | None = None
 
 
-DEFAULT_WRITER = "openai/gpt-6.2-sol"
+DEFAULT_WRITER = "google/gemini-helium"
+Writer = Literal["google/gemini-helium", "google/gemini-4-neon", "google/gemini-4-carbon",
+                 "minimax/minimax-m4", "anthropic/claude-sonnet-5.6", "openai/gpt-6.2-sol",
+                 "anthropic/claude-opus-5.5"]  # Keep saved Opus drafts readable.
 
 
 class EditorSettings(BaseModel):
-    writer: Literal["openai/gpt-6.2-sol", "google/gemini-4-neon", "google/gemini-helium",
-                    "anthropic/claude-opus-5.5", "minimax/minimax-m4"] = DEFAULT_WRITER
+    writer: Writer = DEFAULT_WRITER
     keywords: list[Placement] = Field(default_factory=list, max_length=60)
     length: Literal["Short", "Standard", "Detailed"] = "Standard"
     tone: Literal["Natural", "Warm", "Premium"] = "Natural"
@@ -1352,7 +1355,13 @@ def editor_options(req, edited, raw):
 
 
 def listing_provider():
-    provider = os.getenv("LISTING_PROVIDER", "google").strip().lower()
+    selected = chatgpt_plan.selection.get()
+    if selected.startswith("chatgpt/"):
+        return "chatgpt"
+    if selected in get_args(Writer):
+        return "openrouter"
+    default = "openrouter" if os.getenv("OPENROUTER_API_KEY", "").strip() else "google"
+    provider = os.getenv("LISTING_PROVIDER", default).strip().lower()
     if provider not in {"openrouter", "google"}:
         raise HTTPException(503, "Check the listing provider configuration.")
     return provider
@@ -1361,8 +1370,10 @@ def listing_provider():
 def selected_writer(req):
     if listing_provider() == "google":
         return "gemini-4-hydrogen" if req.pipeline == "hydrogen" else os.getenv("LISTING_MODEL", "gemini-3.8-flash")
-    if req.target in {"factsheet", "discovery"}:
-        return "google/gemini-helium"
+    if chatgpt_plan.selection.get():
+        return chatgpt_plan.selection.get()
+    if req.target == "discovery":
+        return DEFAULT_WRITER
     return req.editor.writer if req.editor else DEFAULT_WRITER
 
 
@@ -1385,22 +1396,27 @@ def writer_text(req, client, parts, schema):
             model=model, input=parts,
             response_format={"type":"text", "mime_type":"application/json", "schema":schema},
         ).output_text
-    token = os.getenv("OPENROUTER_API_KEY", "").strip()
-    if not token:
-        raise HTTPException(503, "Configure the OpenRouter key for listing generation.")
+    return routed_text(model, parts, schema, 150 if req.pipeline == "hydrogen" else 90)
+
+
+def routed_text(model, parts, schema, timeout):
     content = [p if p["type"] == "text" else {
         "type":"image_url", "image_url":{"url":f"data:{p['mime_type']};base64,{p['data']}"}
     } for p in parts]
     close_schema(schema)
-    payload = {
-        "model":model, "messages":[{"role":"user", "content":content}],
-        "provider":{"require_parameters":True},
-        "response_format":{"type":"json_schema", "json_schema":{
-            "name":"listing", "strict":True, "schema":schema}},
-    }
+    if model.startswith("chatgpt/"):
+        return chatgpt_plan.generate(model, content, schema)
+    token = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not token:
+        raise HTTPException(503, "Configure the OpenRouter key in Studio.")
+    payload = {"model":model, "messages":[{"role":"user", "content":content}],
+               "provider":{"require_parameters":True}}
+    if schema is not None:
+        payload["response_format"] = {"type":"json_schema", "json_schema":{
+            "name":"studio", "strict":True, "schema":schema}}
     try:
         response = httpx.post("https://openrouter.ai/api/v1/chat/completions", json=payload,
-            headers={"Authorization":"Bearer " + token}, timeout=150 if req.pipeline == "hydrogen" else 90)
+            headers={"Authorization":"Bearer " + token}, timeout=timeout)
     except httpx.RequestError:
         raise HTTPException(502, "OpenRouter request interrupted. Draft unchanged.") from None
     if not response.is_success:
