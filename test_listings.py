@@ -122,7 +122,11 @@ class ListingsTest(unittest.TestCase):
         self.data["revision"] = 1
         self.data["buyer_photos"] *= 2
         self.assertEqual(self.client.put(self.path, json=self.data).status_code, 409)
-        self.app.db.delete_image_record(files[0])
+        self.assertEqual(self.client.delete("/api/images/" + files[0]).status_code, 409)
+        self.assertTrue(self.client.get(self.path).json()["buyer_photos"][2]["available"])
+        # Simulate a legacy deletion outside the protected routes.
+        with self.app.db.get_conn() as conn:
+            conn.execute("DELETE FROM images WHERE id=?", (files[0],))
         self.assertIsNone(self.client.get(self.path).json()["buyer_photos"][2]["image_id"])
         self.assertEqual(self.client.post(self.path+"/rehearse?revision=1").status_code, 409)
 
@@ -167,8 +171,13 @@ class ListingsTest(unittest.TestCase):
         self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
         db.rename_image_record(name, "renamed")
         self.assertEqual(self.client.get(self.path).json()["photo_ids"], ["renamed.png"])
-        db.delete_image_record("renamed.png")
-        self.assertEqual(self.client.get(self.path).json()["missing"], 1)
+        batch = self.client.post("/api/images/batch-delete", json={"image_ids":["renamed.png"]})
+        self.assertEqual(batch.json()["protected_ids"], ["renamed.png"])
+        self.assertEqual(self.client.get(self.path).json()["missing"], 0)
+        self.data.update(revision=1, photo_ids=[])
+        self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
+        self.assertEqual(self.client.delete("/api/images/renamed.png").status_code, 200)
+        self.assertEqual(self.client.get(self.path+"?revision=1").json()["missing"], 1)
 
     def test_dossier(self):
         sample = dict(market="Etsy US", language="English", date="2026-12-18", copy=self.fields, evidence={

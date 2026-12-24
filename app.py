@@ -1253,18 +1253,25 @@ def batch_delete(req: BatchIdsRequest):
     if not req.image_ids:
         raise HTTPException(status_code=400, detail="Select at least one image to delete.")
     deleted_ids: List[str] = []
+    protected_ids: List[str] = []
     for img_id in req.image_ids:
         if not re.fullmatch(r"[A-Za-z0-9._-]+", img_id):
             continue
-        if db.delete_image_record(img_id):
-            deleted_ids.append(img_id)
-    return {"deleted_count": len(deleted_ids), "deleted_ids": deleted_ids}
+        try:
+            if db.delete_image_record(img_id):
+                deleted_ids.append(img_id)
+        except db.ListingPhotoInUse:
+            protected_ids.append(img_id)
+    return {"deleted_count": len(deleted_ids), "deleted_ids": deleted_ids, "protected_ids": protected_ids}
 
 
 @app.delete("/api/images/{image_id}")
 def delete_image(image_id: str):
     _safe_filename(image_id)
-    ok = db.delete_image_record(image_id)
+    try:
+        ok = db.delete_image_record(image_id)
+    except db.ListingPhotoInUse:
+        raise HTTPException(409, "Photo in use. Remove it from the product gallery and analysis photos, then save the draft first.") from None
     if not ok:
         raise HTTPException(status_code=404, detail="Image not found.")
     return {"deleted": True, "image_id": image_id}

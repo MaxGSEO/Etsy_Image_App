@@ -546,8 +546,23 @@ def rename_image_record(old_id: str, new_name_raw: str) -> Dict[str, Any]:
     return rec
 
 
+class ListingPhotoInUse(Exception):
+    """The latest saved version of a product still references this image."""
+
+
 def delete_image_record(image_id: str) -> bool:
-    with get_conn() as conn:
+    with closing(get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("""
+            SELECT 1 FROM (
+                SELECT id, revision FROM listing_photos WHERE image_id = ?
+                UNION ALL
+                SELECT id, revision FROM buyer_photos WHERE image_id = ?
+            ) p WHERE NOT EXISTS (
+                SELECT 1 FROM listing_versions v WHERE v.id = p.id AND v.revision > p.revision
+            ) LIMIT 1
+        """, (image_id, image_id)).fetchone():
+            raise ListingPhotoInUse(image_id)
         row = conn.execute("SELECT id, root_id FROM images WHERE id = ?", (image_id,)).fetchone()
         if not row:
             return False

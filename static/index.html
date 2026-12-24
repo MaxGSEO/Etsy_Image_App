@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
-  <link rel="stylesheet" href="/static/listing.css?v=keywords-1" />
+  <link rel="stylesheet" href="/static/listing.css?v=guided-2" />
 </head>
 <body>
   <div class="ambient-bg"></div>
@@ -1082,10 +1082,9 @@
       <dialog id="lsSheet" aria-labelledby="lsSheetTitle">
         <div class="ls-row"><h2 id="lsSheetTitle">Smart Confirmation · ข้อมูลสินค้า</h2>
           <button class="text-btn" id="lsCloseSheet">Done · เสร็จสิ้น</button></div>
-        <p>Confirmed facts · ข้อมูลที่ยืนยันแล้ว</p>
-        <p id="lsSheetFacts"></p>
-        <p>Add optional details in English or Thai. Only confirmed rows inform the listing. After saving, use Regenerate description to apply changes.</p>
-        <p lang="th">ตรวจสอบหรือแก้ไขเป็นภาษาไทยได้ เลือก “ยืนยัน” เฉพาะข้อมูลที่ถูกต้อง แล้วกด “เสร็จสิ้น” และบันทึกร่าง</p>
+        <p>Just a few words in Thai or English. No listing copy needed. Skip anything you are unsure about.</p>
+        <details><summary>Existing product facts</summary><p id="lsSheetFacts"></p></details>
+        <p id="lsAnswerSave" role="status"></p>
         <button class="primary-btn" id="lsInspect">Start guided questions</button>
         <p id="lsPhotoScope"></p>
         <details id="lsInterviewResearch">
@@ -1097,23 +1096,27 @@
         <p role="status" id="lsSheetStatus"></p>
         <section id="lsInterview" hidden aria-label="Guided questions">
           <small id="lsTurn"></small>
-          <p id="lsTopicBasis"></p>
+          <progress id="lsProgress" aria-label="Confirmed answers"></progress>
           <h3 id="lsPrompt" aria-live="polite"></h3>
+          <div id="lsExamples"></div>
           <div id="lsAnswer"></div>
           <div class="ls-next">
             <button id="lsPrevious" class="ghost-btn">Back</button>
             <button id="lsSkip" class="text-btn">Skip</button>
             <button id="lsConfirmNext" class="primary-btn">Confirm &amp; next</button>
           </div>
-          <small>Only confirmed answers inform the listing. Choose Done and save your draft to keep your progress.</small>
+          <small id="lsSaveHint"></small>
+          <p id="lsTopicBasis"></p>
         </section>
+        <details id="lsExtraFacts">
+          <summary>Review all product details and photo suggestions</summary>
         <section id="lsSmart" hidden>
-          <h3>Review all product details</h3>
           <p lang="th">ตอบเป็นประโยคสั้น ๆ ระบุชื่อชิ้นส่วนและหน่วยวัด ถ้าไม่แน่ใจให้เว้นว่างไว้</p>
           <div id="lsSmartRows"></div>
         </section>
         <div id="lsObservations"></div>
         <details id="lsManual"><summary>Product details · กรอกข้อมูลเพิ่มเติม</summary><div id="lsManualRows"></div></details>
+        </details>
       </dialog>
       <dialog id="lsManager" aria-labelledby="lsManagerHeading">
         <header><div><small id="lsKmProduct"></small><h2 id="lsManagerHeading">Keyword Manager</h2></div>
@@ -1215,8 +1218,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/listing.js?v=keywords-8"></script>
+  <script src="/static/listing.js?v=guided-2"></script>
   <script src="/static/pod.js?v=3"></script>
-  <script src="/static/app.js?v=pod-2"></script>
+  <script src="/static/app.js?v=protected-1"></script>
 </body>
 </html>

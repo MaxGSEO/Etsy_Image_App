@@ -1530,7 +1530,7 @@ async function handleBulkDelete() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Batch delete failed');
 
-    if (state.currentImage && state.selectedIds.has(state.currentImage.image_id)) {
+    if (state.currentImage && data.deleted_ids.includes(state.currentImage.image_id)) {
       state.currentImage = null;
       el.canvasWrapper.classList.add('hidden');
       el.stageReviewBar.classList.add('hidden');
@@ -1542,7 +1542,8 @@ async function handleBulkDelete() {
     state.lastSelectedIndex = -1;
     updateBulkBarUI();
     await refreshDatabaseLists();
-    showToast(`Deleted ${data.deleted_count} image(s).`);
+    const kept = data.protected_ids?.length;
+    showToast(`Deleted ${data.deleted_count} image(s).` + (kept ? ` Kept ${kept} in use by listings.` : ''));
   } catch (err) {
     showToast(err.message, true);
   }

@@ -160,6 +160,63 @@ const listing = (() => {
     return sellerPrompts.filter(q => q.english);
   }
 
+  function answerHelp(question) {
+    const box = $('Examples');
+    box.replaceChildren();
+    if (!question) return;
+    const text = question.english;
+    let hint = 'A few words are enough.';
+    let choices = [];
+    if (/how many heads/i.test(text)) hint = 'Count the heads and enter the number.';
+    else if (question.field === 'Dimensions') hint = 'Measure the item. Include units, for example height in cm.';
+    else if (question.field === 'Weight') hint = 'Include the unit, for example g or kg.';
+    else if (/what kind of wood/i.test(text)) hint = 'Enter the wood species only if known.';
+    else if (question.field === 'Material') {
+      hint = 'Choose only a material you know. Color alone is not enough.';
+      choices = ['Wood', 'Brass', 'Resin', 'Ceramic'];
+    } else if (question.field === 'Use' && /where/i.test(text)) choices = ['On a shelf', 'On a desk', 'In a display cabinet'];
+    else if (/functional or for display only/i.test(text)) choices = ['Functional bell', 'For display only'];
+    else if (question.field === 'Finish') choices = ['Matte', 'Glossy', 'Textured'];
+    else if (question.field === 'Condition') hint = 'Describe any wear you see and where it is.';
+    else if (/^is .*stand included/i.test(text)) choices = ['Stand included', 'Stand not included'];
+    else if (/^are .*tusks fixed/i.test(text)) choices = ['Fixed tusks', 'Removable tusks'];
+    else if (/^is .*base fixed/i.test(text)) choices = ['Base fixed to the backdrop', 'Base separate from the backdrop'];
+    const note = document.createElement('p');
+    note.textContent = hint + (choices.length ? ' Pick an example to edit or type your own.' : '');
+    box.append(note);
+    for (const value of choices) {
+      const button = document.createElement('button');
+      button.className = 'ghost-btn';
+      button.type = 'button';
+      button.textContent = value;
+      button.onclick = () => {
+        const input = $('Answer').querySelector('textarea');
+        input.value = value;
+        input.oninput();
+        input.focus();
+      };
+      box.append(button);
+    }
+  }
+
+  function canSaveAnswers() {
+    return id && !fixture && storedVersion === revision && !missing;
+  }
+
+  function answerProgress() {
+    const questions = interviewQuestions();
+    const count = questions.filter(q => factSheet.some(r => r.field === q.field && r.status === 'confirmed')).length;
+    $('Progress').max = questions.length || 1;
+    $('Progress').value = count;
+    $('Turn').textContent = (questions[turn] ? 'Question ' + (turn+1) + ' of ' + questions.length + ' · ' : '') +
+      count + ' of ' + questions.length + ' answers confirmed';
+    $('SaveHint').textContent = canSaveAnswers() ?
+      'Confirm & next saves the draft automatically. Only confirmed answers inform the listing.' :
+      'Only confirmed answers inform the listing. Choose Done and save the draft manually.';
+    if (!questions[turn]) $('Prompt').textContent = count === questions.length ?
+      'All answers confirmed. Choose Done.' : 'You can go back to skipped questions or choose Done.';
+  }
+
   function renderSheet() {
     const row = (field, label) => {
       const entry = factSheet.find(r => r.field === field);
@@ -192,15 +249,14 @@ const listing = (() => {
       $('PhotoScope').textContent += ' Uses saved research to prioritize topics.';
     }
     $('Interview').hidden = !questions.length;
-    $('Turn').textContent = questions.length ? (active ? 'Question ' + (turn+1) + ' of ' + questions.length :
-      questions.filter(q => factSheet.some(r => r.field === q.field && r.status === 'confirmed')).length +
-      ' of ' + questions.length + ' answers confirmed') : '';
-    $('Prompt').textContent = active?.english || 'Review your answers below or ask a follow-up.';
+    answerProgress();
+    if (active) $('Prompt').textContent = active.english;
+    answerHelp(active);
     $('Answer').innerHTML = active ? row(active.field) : '';
     $('Previous').disabled = !turn;
     $('Skip').hidden = $('ConfirmNext').hidden = !active;
     $('Skip').textContent = active && factSheet.some(r => r.field === active.field && r.status === 'confirmed') ? 'Next' : 'Skip';
-    $('Observations').innerHTML = factSheet.filter(r => visualLabels[r.field])
+    $('Observations').innerHTML = factSheet.filter(r => visualLabels[r.field] && r.field !== active?.field)
       .map(r => row(r.field,visualLabels[r.field])).join('');
     const prompts = new Map(sellerPrompts.filter(q => q.thai).map(q => [q.field, q.thai]));
     const smartFields = new Set([...prompts.keys(), ...Object.keys(componentPrompts)]);
@@ -218,7 +274,7 @@ const listing = (() => {
       input.value = entry?.value || '';
       if (el.parentElement === $('Answer')) {
         input.setAttribute('aria-describedby', 'lsPrompt');
-        $('ConfirmNext').disabled = !input.value.trim() || state === 'excluded';
+        $('ConfirmNext').disabled = !input.value.trim() || el.dataset.state === 'excluded';
       }
       select.value = el.dataset.state;
       select.disabled = !input.value.trim();
@@ -254,6 +310,9 @@ const listing = (() => {
           $('SheetStatus').textContent = 'Rebuild the description after changes · สร้างคำอธิบายใหม่หลังแก้ไข';
         }
         sheetCount();
+        answerProgress();
+        $('AnswerSave').textContent = el.parentElement === $('Answer') && select.value === 'pending' ?
+          'Not confirmed. Choose Confirm & next to use this answer.' : 'Unsaved changes';
         change(el.dataset.field);
       };
     }
@@ -263,10 +322,31 @@ const listing = (() => {
     turn = index;
     renderSheet();
     $('Interview').scrollIntoView({block:'center'});
-    ($('Answer').querySelector('textarea') || $('Inspect')).focus({preventScroll:true});
+    ($('Answer').querySelector('textarea') || $('CloseSheet')).focus({preventScroll:true});
+  }
+  function saveAnswers(advance) {
+    if (!dirty || !canSaveAnswers()) return advance();
+    return run('Saving answers…', async () => {
+      $('AnswerSave').textContent = 'Saving…';
+      $('Sheet').inert = true;
+      try {
+        if (!await save()) {
+          $('Sheet').close();
+          return;
+        }
+        $('AnswerSave').textContent = 'Draft saved · v' + revision;
+      } catch (err) {
+        $('AnswerSave').textContent = 'Not saved. ' + err.message;
+        $('AnswerSave').scrollIntoView({block:'center'});
+        return;
+      } finally {
+        $('Sheet').inert = false;
+      }
+      advance();
+    });
   }
   $('Previous').onclick = () => moveTurn(turn-1);
-  $('Skip').onclick = () => moveTurn(turn+1);
+  $('Skip').onclick = () => saveAnswers(() => moveTurn(turn+1));
   $('ConfirmNext').onclick = () => {
     const select = $('Answer').querySelector('select');
     if (!select || select.disabled || select.value === 'excluded') return;
@@ -274,7 +354,7 @@ const listing = (() => {
       select.value = 'confirmed';
       select.onchange();
     }
-    moveTurn(turn+1);
+    saveAnswers(() => moveTurn(turn+1));
   };
   $('OpenSheet').onclick = () => {
     $('InterviewResearch').open = false;
@@ -283,11 +363,18 @@ const listing = (() => {
     turn = questions.findIndex(q => !factSheet.some(r => r.field === q.field && r.status !== 'pending'));
     if (turn < 0) turn = questions.length;
     $('SheetStatus').textContent = '';
+    $('AnswerSave').textContent = '';
     renderSheet();
+    $('ExtraFacts').open = !questions.length;
     $('Sheet').showModal();
     $('Sheet').scrollTop = 0;
   };
-  $('CloseSheet').onclick = () => $('Sheet').close();
+  $('CloseSheet').onclick = () => {
+    if (dirty && $('Answer').querySelector('textarea')?.value.trim() &&
+        $('Answer').querySelector('select').value === 'pending' &&
+        !confirm('This answer is unconfirmed. Leave it for review without using it in the listing?')) return;
+    saveAnswers(() => $('Sheet').close());
+  };
   $('Sheet').oncancel = e => { if (busy) e.preventDefault(); };
   $('Inspect').onclick = () => askSeller(false);
   $('ResearchAsk').onclick = () => askSeller(true);
@@ -313,6 +400,7 @@ const listing = (() => {
         }
         if (result.prompts.length) {
           sellerPrompts = result.prompts;
+          $('ExtraFacts').open = false;
           turn = 0;
         }
         const keep = factSheet;
