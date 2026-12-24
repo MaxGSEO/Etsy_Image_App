@@ -835,7 +835,7 @@ async function handleMagicPrompt() {
   });
 
   try {
-    const res = await fetch('/api/enhance-prompt', { method: 'POST', headers: studioModel.headers(), body: fd });
+    const res = await fetch('/api/enhance-prompt', { method: 'POST', headers: await studioModel.headers(), body: fd });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Magic Prompt failed');
 
@@ -868,7 +868,7 @@ async function handleRefineComponentPrompt() {
   try {
     const res = await fetch('/api/refine-edit-prompt', {
       method: 'POST',
-      headers: { ...studioModel.headers(), 'Content-Type': 'application/json' },
+      headers: { ...await studioModel.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify({
         image_id: state.currentImage.image_id,
         prompt: raw,
@@ -957,7 +957,7 @@ async function analyzeCurrentImage(force = false) {
   try {
     const res = await fetch('/api/analyze-components', {
       method: 'POST',
-      headers: { ...studioModel.headers(), 'Content-Type': 'application/json' },
+      headers: { ...await studioModel.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ image_id: imageId, force }),
     });
     const data = await res.json();

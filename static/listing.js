@@ -3,6 +3,7 @@ const studioModel = (() => {
   const el = id => document.getElementById(id);
   const select = el('lsWriter'), login = el('planLogin'), plans = el('planModels');
   const defaultWriter = select.value;
+  const planDefault = 'chatgpt/gpt-6.2-sol';
   let connected = false;
 
   function describe() {
@@ -19,11 +20,14 @@ const studioModel = (() => {
   }
 
   function update(data) {
-    const previous = select.value;
     connected = data.connected;
     plans.replaceChildren(...Object.entries(data.models).map(([id, name]) => new Option(name, 'chatgpt/' + id)));
     plans.hidden = !connected;
-    if ([...select.options].some(o => o.value === previous)) select.value = previous;
+    // Stay on the plan if Sol is unavailable. Never substitute paid OpenRouter GPT.
+    const available = [...plans.children];
+    select.value = connected
+      ? (available.find(option => option.value === planDefault) || available[0]).value
+      : select.options[0].value;
     login.textContent = connected ? 'Disconnect ChatGPT' : 'Continue with ChatGPT';
     login.hidden = false;
     describe();
@@ -45,7 +49,7 @@ const studioModel = (() => {
           const data = await account('session');
           if (data.connected) {
             update(data);
-            showToast('ChatGPT connected. Select a ChatGPT plan model to use it.');
+            showToast('ChatGPT connected. Using ' + select.selectedOptions[0].text + ' on your plan.');
             return;
           }
           if (popup.closed) break;
@@ -65,13 +69,27 @@ const studioModel = (() => {
     const options = await res.json();
 
     if (options.provider === 'google') el('routerModels').replaceWith(new Option('Google API', ''));
-    el('modelBar').hidden = false;
-    describe();
     if (options.local) update(await account('session'));
+    else describe();
+    el('modelBar').hidden = false;
+    return options.local;
   }
-  init().catch(error => { el('modelBar').hidden = false; el('modelSource').textContent = error.message; });
+  const ready = init();
+  ready.catch(error => { el('modelBar').hidden = false; el('modelSource').textContent = error.message; });
   return {
-    headers: () => select.value ? {'X-Studio-Model':select.value} : {},
+    async headers() {
+      const local = await ready;
+      if (login.disabled) throw new Error('Finish connecting or disconnecting ChatGPT before generating.');
+      // Another tab can change the session. Preserve manual choices within the same session.
+      if (local) {
+        const session = await account('session');
+        if (session.connected !== connected) {
+          update(session);
+          if (!connected) throw new Error('ChatGPT disconnected. Check the model before retrying.');
+        }
+      }
+      return select.value ? {'X-Studio-Model':select.value} : {};
+    },
     savedWriter: () => select.value && !select.value.startsWith('chatgpt/') ? select.value : defaultWriter,
   };
 })();
@@ -111,11 +129,12 @@ const listing = (() => {
   let dirty = false, busy = false, editingTags = true, initialized = false, missing = 0, stale = false;
 
   async function api(path, body, method = 'POST') {
+    const modelHeaders = path === '/generate' ? await studioModel.headers() : {};
     if (path === '/generate') body = {...body, pipeline: $('Pipeline').value};
     let res;
     try {
       res = await fetch('/api/listings' + path, body === undefined ? {} : {
-        method, headers: {'Content-Type': 'application/json', ...(path === '/generate' ? studioModel.headers() : {})}, body: JSON.stringify(body),
+        method, headers: {'Content-Type': 'application/json', ...modelHeaders}, body: JSON.stringify(body),
       });
     } catch {
       throw new Error('Studio could not be reached. Keep this tab open and retry when the connection returns.');
