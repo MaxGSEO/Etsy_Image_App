@@ -307,8 +307,13 @@ class ListingsTest(unittest.TestCase):
                 patch.object(plan.jwt,"PyJWKClient"), patch.object(plan.jwt,"decode") as decode, \
                 patch.object(plan.httpx,"stream") as stream:
             self.assertEqual(self.client.post(prefix+"start").status_code,403)
+            host = uuid.uuid4()
+            record = plan.db.DATA_DIR / ".studio-chatgpt.json"
+            record.write_text(json.dumps({"host":str(host)}))
             url = browser.post(prefix+"start").json()["url"]
+            self.assertEqual(json.loads(record.read_text())["host"], host.urn)
             params = parse_qs(urlsplit(url).query)
+            self.assertEqual(params["ext_agent_host_id"], [host.urn])
             self.assertEqual(params["client_id"], ["dynamic_agent_client"])
             self.assertEqual(params["code_challenge_method"], ["S256"])
             callback = params["redirect_uri"][0]

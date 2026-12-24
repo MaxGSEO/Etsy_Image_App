@@ -843,7 +843,7 @@ async function handleMagicPrompt() {
     el.genPrompt.value = data.enhanced_prompt;
     el.btnUndoMagicGen.classList.remove('hidden');
     const refMsg = data.references_inspected > 0 ? ` using ${data.references_inspected} ref(s)` : '';
-    showToast(`Prompt enhanced${refMsg} (~$0.003). Review or tweak before generating.`);
+    showToast(`Prompt enhanced${refMsg}${data.estimated_cost_usd == null ? "" : " (~$" + data.estimated_cost_usd + ")"}. Review or tweak before generating.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {
@@ -883,7 +883,7 @@ async function handleRefineComponentPrompt() {
     state.lastRawCompPrompt = raw;
     el.componentPrompt.value = data.enhanced_prompt;
     el.btnUndoMagicComp.classList.remove('hidden');
-    showToast('Edit instruction refined (~$0.002). Review before applying.');
+    showToast(`Edit instruction refined${data.estimated_cost_usd == null ? "" : " (~$" + data.estimated_cost_usd + ")"}. Review before applying.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {

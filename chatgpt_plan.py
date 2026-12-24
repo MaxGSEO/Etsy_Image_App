@@ -56,8 +56,15 @@ def registration():
     path = db.DATA_DIR / ".studio-chatgpt.json"
     if not path.exists():
         with path.open("x") as f:
-            json.dump({"host": str(uuid.uuid4())}, f)
-    return json.loads(path.read_text())
+            json.dump({"host": uuid.uuid4().urn}, f)
+    record = json.loads(path.read_text())
+    # Preserve the installation ID from early builds that stored a bare UUID.
+    if not record["host"].startswith("urn:"):
+        record["host"] = uuid.UUID(record["host"]).urn
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(record))
+        tmp.replace(path)
+    return record
 
 
 @router.post("/session")
