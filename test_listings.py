@@ -19,7 +19,7 @@ class ListingsTest(unittest.TestCase):
         cls.stack = ExitStack()
         cls.addClassCleanup(cls.stack.close)
         directory = cls.stack.enter_context(tempfile.TemporaryDirectory())
-        cls.stack.enter_context(patch.dict(os.environ, DATA_DIR=directory, APP_PASSWORD="", ERANK_ACCESS_TOKEN="", ERANK_VIA_CHATGPT="",
+        cls.stack.enter_context(patch.dict(os.environ, DATA_DIR=directory, LISTING_PROVIDER="google", APP_PASSWORD="", ERANK_ACCESS_TOKEN="", ERANK_VIA_CHATGPT="",
                                           SESSION_SECRET="test-only", ERANK_REDIRECT_URI="http://testserver/api/listings/callback"))
         import app
         cls.app = app
@@ -93,6 +93,169 @@ class ListingsTest(unittest.TestCase):
                                        for i, f in enumerate(reversed(files))])
         self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
         return files
+
+    def test_r1_ten_drafts_to_archive(self):
+        import io, zipfile, hashlib
+        from PIL import Image, ImageDraw
+        import listings
+        rows=json.loads((Path(__file__).parent/"qa/r1/sol_v9_v10.json").read_text("utf8"))
+        self.assertEqual(len(rows),10)
+        data=io.BytesIO()
+        im=Image.new("RGB",(900,800),"white")
+        ImageDraw.Draw(im).ellipse((200,150,700,650),fill="red")
+        im.save(data,"PNG")
+        image=self.client.post("/api/upload",files={"file":("sample.png",data.getvalue(),"image/png")}).json()["image_id"]
+        db=self.app.db
+        db.update_review(image,review_status="approved")
+        url="/api/listings/generate"
+        crop=self.client.post(url,json=dict(target="preset",preset="detail",photo_ids=[image],
+            rect=dict(x=.1,y=.1,width=.8,height=.8),confirmed=True,model="local"))
+        self.assertEqual(crop.status_code,200,crop.text)
+        detail=crop.json()["image_id"]
+        db.update_review(detail,review_status="approved")
+        self.assertEqual((crop.json()["width"],crop.json()["height"]),(720,640))
+        for row in rows:
+            path="/api/listings/"+str(uuid.uuid4())
+            facts={k.split(".",1)[1]:v for k,v in row["facts"].items()}
+            with patch.object(listings,"routed_text",return_value=json.dumps(row["raw"])) as route, patch.object(self.app,"get_genai_client",side_effect=AssertionError):
+                model="google/gemini-helium"
+                r=self.client.post(url,json=dict(target="quick",model=model,paid=True,confirmed=True,facts=facts),
+                                   headers={"X-Studio-Model":model})
+                self.assertEqual(r.status_code,200,r.text)
+                route.assert_called_once()
+                self.assertEqual(route.call_args.args[0],model)
+                self.assertEqual(json.loads(route.call_args.args[1][0]["text"].splitlines()[-1])["evidence"],row["facts"])
+            z=r.json()
+            self.assertEqual(z["warnings"],{})
+            assembly=dict(target="assemble",confirmed=True,facts=facts,parts=z["parts"],selected=[p["id"] for p in z["parts"]])
+            answer=self.client.post(url,json=assembly)
+            self.assertEqual(answer.status_code,200,answer.text)
+            self.assertEqual(answer.json()["description"],z["changes"]["description"])
+            assembly["parts"][0]["warnings"]=["tamper"]
+            self.assertEqual(self.client.post(url,json=assembly).status_code,422)
+            offer=dict(price="48.00",currency="USD",quantity="1",category="11 · Figurines",
+                       shipping="12 · Thailand",processing="13 · Ready",returns="14 · No returns",
+                       maker="i_did",made="2020_2026",renewal="Manual",reviewed=True)
+            sku=row["sku"]+"-V"+str(row["version"])
+            draft=dict(name=sku,sku=sku,fields=z["changes"],facts="PRIVATE BRIEF",photo_ids=[image],
+                       buyer_photos=[dict(image_id=image,original=True,alt="Synthetic original"),
+                                     dict(image_id=detail,original=False,alt="Test crop")],offer=offer)
+            saved=self.client.put(path,json=draft)
+            self.assertEqual(saved.status_code,200,saved.text)
+            self.assertEqual(self.client.get(path).json()["fields"],z["changes"])
+            pack=self.client.get(path+"/pack?revision=1")
+            self.assertEqual(pack.status_code,200)
+            with zipfile.ZipFile(io.BytesIO(pack.content)) as archive:
+                manifest=json.loads(archive.read("manifest.json"))
+                self.assertEqual(manifest["status"],"MANUAL-REVIEW",manifest["issues"])
+                self.assertEqual(len(manifest["photos"]),2)
+                for item in manifest["photos"]:
+                    self.assertEqual(hashlib.sha256(archive.read("photos/"+item["file"])).hexdigest(),item["sha256"])
+                self.assertIn(sku,archive.read("offer.csv").decode("utf-8-sig"))
+                actual=archive.read("listing.txt").decode()
+                self.assertEqual(actual,"\n\n".join([z["changes"]["title"],", ".join(z["changes"]["tags"]),z["changes"]["description"]]))
+                self.assertNotIn("PRIVATE",actual)
+            if os.getenv("STUDIO_TEST_EXPORTS"):
+                (Path(os.environ["STUDIO_TEST_EXPORTS"])/(sku+".zip")).write_bytes(pack.content)
+
+    def test_r1_preset_and_vision_routes(self):
+        import io
+        from PIL import Image,ImageDraw
+        url="/api/listings/generate"
+        ids=[]
+        for color in ("red","blue"):
+            buf=io.BytesIO()
+            im=Image.new("RGB",(900,800),"white")
+            ImageDraw.Draw(im).rectangle((210,140,690,650),fill=color)
+            im.save(buf,"PNG")
+            ids.append(self.client.post("/api/upload",files={"file":("photo.png",buf.getvalue(),"image/png")}).json()["image_id"])
+        options=self.client.get("/api/listings/model-options").json()
+        self.assertEqual(len(options["presets"]),6)
+        with patch.object(self.app,"get_genai_client") as factory:
+            result=self.client.post(url,json=dict(target="measure",photo_ids=ids[:1]))
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertTrue(result.json()["observations"])
+            factory.assert_not_called()
+            msg=dict(target="observe",model="gemini-4-hydrogen",photo_ids=ids,paid=True)
+            reply=factory.return_value.interactions.create
+            reply.return_value.output_text=json.dumps(dict(observations=[dict(photo=2,detail="A blue square")],question="What is included?"))
+            result=self.client.post(url,json=msg)
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.json()["observations"][0]["image_id"],ids[1])
+            reply.assert_called_once()
+            reply.reset_mock()
+            plate=io.BytesIO()
+            Image.new("RGB",(900,800),"green").save(plate,"PNG")
+            for spec in options["presets"]:
+                paid=spec["operation"]=="background"
+                req=dict(target="preset",preset=spec["id"],photo_ids=ids[:len(spec["roles"])],paid=paid,
+                         model=options["image_model"] if paid else "local",facts={"includes":"Square"},
+                         context="Office",confirmed=True,rect=dict(x=.05,y=.05,width=.9,height=.9))
+                with patch.object(self.app,"_extract_image_from_interaction",return_value=(plate.getvalue(),"","")):
+                    bad=self.client.post(url,json=dict(req,confirmed=False))
+                    self.assertEqual(bad.status_code,422)
+                    self.assertEqual(self.client.post(url,json=dict(req,paid=not paid)).status_code,409)
+                    reply.assert_not_called()
+                    res=self.client.post(url,json=req)
+                    self.assertEqual(res.status_code,200,res.text)
+                    self.assertEqual(reply.call_count,int(paid))
+                    reply.reset_mock()
+                    with Image.open(self.app.db.OUTPUTS_DIR/res.json()["image_id"]) as output:
+                        self.assertEqual(output.getpixel((output.width//2,output.height//2)),(255,0,0))
+                        if paid:self.assertEqual(output.getpixel((0,0)),(0,128,0))
+
+    def test_r1_no_fallback_or_retry(self):
+        import listings
+        url="/api/listings/generate"
+        choice="anthropic/claude-sonnet-5.6"
+        body=dict(target="quick",model=choice,paid=True,confirmed=True,facts={"includes":"Ceramic cup"})
+        with patch.object(listings,"routed_text",side_effect=RuntimeError) as router,patch.object(self.app,"get_genai_client") as direct:
+            self.assertEqual(self.client.post(url,json=body).status_code,409)
+            self.assertEqual(self.client.post(url,json=body,headers={"X-Studio-Model":"chatgpt/gpt-6.2-sol"}).status_code,403)
+            for change in (dict(confirmed=False),dict(facts={"includes":"Unknown"}),dict(photo_ids=["x"])):
+                self.assertEqual(self.client.post(url,json=dict(body,**change),headers={"X-Studio-Model":choice}).status_code,422)
+            router.assert_not_called()
+            self.assertEqual(self.client.post(url,json=body,headers={"X-Studio-Model":choice}).status_code,502)
+            router.assert_called_once()
+            direct.assert_not_called()
+
+    def test_r1_semantic_controls(self):
+        import studio_writer
+        cases=json.loads((Path(__file__).parent/"qa/r1/controls.json").read_text("utf8"))
+        replies=json.loads((Path(__file__).parent/"qa/r1/sol_v9_v10.json").read_text("utf8"))
+        self.assertEqual(len(cases),20)
+        for case in cases:
+            facts=next(row["facts"] for row in replies if row["sku"]==case["sku"])
+            warnings=studio_writer.warnings_for(case["text"],facts)
+            self.assertEqual(bool(warnings),case["unsupported"],case["text"])
+
+    def test_r1_direct_and_mask_guards(self):
+        import io, listings
+        from PIL import Image, ImageDraw
+        url="/api/listings/generate"
+        with patch.dict(os.environ,LISTING_PROVIDER="openrouter"),patch.object(listings,"routed_text") as router,patch.object(self.app,"get_genai_client") as direct:
+            reply=direct.return_value.interactions.create
+            reply.return_value.output_text=json.dumps(dict(title=dict(value="Blue cup",sources=["facts.includes"]),questions=[]))
+            message=dict(target="quick",field="title",facts=dict(includes="Blue cup"),model="gemini-4-hydrogen",confirmed=True,paid=True)
+            result=self.client.post(url,json=message,headers={"X-Studio-Model":"google-direct"})
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertTrue(direct.call_args.kwargs["single_attempt"])
+            self.assertEqual(result.json()["changes"],{"title":"Blue cup"})
+            reply.assert_called_once()
+            router.assert_not_called()
+            buf=io.BytesIO()
+            im=Image.new("RGBA",(880,880),(0,0,0,0))
+            ImageDraw.Draw(im).ellipse((220,190,580,600),fill="red")
+            im.save(buf,"PNG")
+            item=self.client.post("/api/upload",data={"preserve_alpha":"true"},files={"file":("alpha.png",buf.getvalue(),"image/png")}).json()
+            with Image.open(self.app.db.OUTPUTS_DIR/item["image_id"]) as img:
+                self.assertEqual(img.getpixel((0,0))[3],0)
+            direct.reset_mock()
+            req=dict(target="preset",photo_ids=[item["image_id"]],model=self.app.IMAGE_MODEL,paid=True,confirmed=True)
+            for bad in (dict(preset="match_scene"), dict(preset="lifestyle"),dict(preset="clean_studio"),
+                        dict(preset="clean_studio",rect=dict(x=.6,y=0,width=.9,height=.9))):
+                self.assertEqual(self.client.post(url,json=dict(req,**bad)).status_code,422)
+            direct.assert_not_called()
 
     def test_buyer_gallery_pack_and_pin(self):
         import io
@@ -282,6 +445,94 @@ class ListingsTest(unittest.TestCase):
         req.current, req.paragraph = result, 0
         self.assertEqual(propose("Bell.").description.count("Measurements"), 1)
 
+    def test_model_header_and_default(self):
+        import httpx
+        import listings as l
+        with patch.dict(os.environ, OPENROUTER_API_KEY="test-only"), patch.object(l.httpx, "post") as send:
+            del os.environ["LISTING_PROVIDER"]
+            send.return_value = httpx.Response(200, json={"choices":[
+                {"finish_reason":"stop","message":{"content":"Enhanced"}}]})
+            for model in ["google/gemini-4-neon", "google/gemini-4-carbon", "anthropic/claude-sonnet-5.6",
+                          "minimax/minimax-m4", "openai/gpt-6.2-sol", ""]:
+                res = self.client.post("/api/enhance-prompt", data={"prompt":"Wood"},
+                                       headers={"X-Studio-Model":model})
+                self.assertEqual(res.status_code, 200, res.text)
+                payload = send.call_args.kwargs["json"]
+                self.assertEqual(payload["model"], model or "google/gemini-helium")
+                self.assertNotIn("response_format", payload)
+            for model in ["random/model", "chatgpt/gpt-6.2-sol"]:
+                res = self.client.post("/api/enhance-prompt", data={"prompt":"Wood"},
+                                       headers={"X-Studio-Model":model})
+                self.assertIn(res.status_code, (403,422))
+            self.assertEqual(send.call_count, 6)
+
+    def test_local_plan_session_and_stream(self):
+        import chatgpt_plan as plan
+        from urllib.parse import parse_qs, urlsplit
+        base = "http://127.0.0.1:8000"
+        prefix = "/api/listings/chatgpt/"
+        with patch.dict(os.environ, STUDIO_LOCAL_CHATGPT="1", RAILWAY_ENVIRONMENT=""), \
+                patch.dict(plan._active, clear=True), patch.dict(plan._pending, clear=True), \
+                TestClient(self.app.app, base_url=base, client=("127.0.0.1", 1234),
+                           headers={"origin":base}) as browser, \
+                patch.object(plan.httpx,"post") as post, patch.object(plan.httpx,"get") as get, \
+                patch.object(plan.jwt,"PyJWKClient"), patch.object(plan.jwt,"decode") as decode, \
+                patch.object(plan.httpx,"stream") as stream:
+            self.assertEqual(self.client.post(prefix+"start").status_code,403)
+            host = uuid.uuid4()
+            record = plan.db.DATA_DIR / ".studio-chatgpt.json"
+            record.write_text(json.dumps({"host":str(host)}))
+            url = browser.post(prefix+"start").json()["url"]
+            self.assertEqual(json.loads(record.read_text())["host"], host.urn)
+            params = parse_qs(urlsplit(url).query)
+            self.assertEqual(params["ext_agent_host_id"], [host.urn])
+            self.assertEqual(params["client_id"], ["dynamic_agent_client"])
+            self.assertEqual(params["code_challenge_method"], ["S256"])
+            callback = params["redirect_uri"][0]
+            args = dict(state="wrong", code="sample", client_id="issued")
+            self.assertEqual(browser.get(callback, params=args).status_code,400)
+            post.assert_not_called()
+            args["state"] = params["state"][0]
+            post.return_value.json.return_value = dict(scope=plan.SCOPES, id_token="identity",
+                access_token="access-secret",refresh_token="refresh-secret",expires_in=3600)
+            decode.return_value = {"sub":"person","nonce":params["nonce"][0]}
+            get.return_value.json.return_value = {"models":[
+                dict(slug="gpt-6.2-sol", display_name="Sol", visibility="list"),
+                dict(slug="other", display_name="Other", visibility="hidden")]}
+            self.assertEqual(browser.get(callback,params=args).status_code,200)
+            self.assertEqual(browser.get(callback,params=args).status_code,400)
+            self.assertEqual(browser.post(prefix+"session").json(),
+                             {"connected":True,"models":{"gpt-6.2-sol":"Sol"}})
+            response = stream.return_value.__enter__.return_value
+            delta = 'data: {"type":"response.output_text.delta","delta":"Enhanced"}'
+            response.iter_lines.return_value = [delta, 'data: {"type":"response.completed"}']
+            def call(model="gpt-6.2-sol"):
+                return browser.post("/api/enhance-prompt", data={"prompt":"Wood"},
+                                    headers={"X-Studio-Model":"chatgpt/"+model})
+            self.assertEqual(call("other").status_code,403)
+            self.assertEqual(call().json()["enhanced_prompt"],"Enhanced")
+            payload = stream.call_args.kwargs["json"]
+            self.assertEqual(payload["model"],"gpt-6.2-sol")
+            self.assertTrue(payload["stream"])
+            self.assertFalse(payload["store"])
+            raw = {"title":{"value":"Blue cup", "sources":["facts.includes"]},"questions":[]}
+            response.iter_lines.return_value = ["data: "+json.dumps(dict(type="response.output_text.delta", delta=json.dumps(raw))),
+                                                'data: {"type":"response.completed"}']
+            before=stream.call_count
+            quick=browser.post("/api/listings/generate",headers={"X-Studio-Model":"chatgpt/gpt-6.2-sol"},
+                json=dict(target="quick",field="title",confirmed=True,facts={"includes":"Blue cup"},model="chatgpt/gpt-6.2-sol"))
+            self.assertEqual(quick.status_code,200,quick.text)
+            self.assertEqual(quick.json()["changes"],{"title":"Blue cup"})
+            self.assertEqual(stream.call_count,before+1)
+            response.iter_lines.return_value = [delta]
+            self.assertEqual(call().status_code,502)
+            self.assertEqual(post.call_count,1)
+            self.assertEqual(browser.post(prefix+"disconnect").status_code,200)
+            self.assertEqual(call().status_code,403)
+            again = parse_qs(urlsplit(browser.post(prefix+"start").json()["url"]).query)
+            self.assertEqual(again["client_id"],["issued"])
+            self.assertEqual(again["ext_agent_host_id"], params["ext_agent_host_id"])
+
     def test_editor_openrouter_transport_and_no_fallback(self):
         import listings as l
         import httpx
@@ -298,7 +549,7 @@ class ListingsTest(unittest.TestCase):
             self.assertEqual(result.headers["X-Listing-Provider"],"openrouter")
             self.assertEqual(result.json()["options"][0]["tags"],self.fields["tags"])
             payload = send.call_args.kwargs["json"]
-            self.assertEqual(payload["model"],"openai/gpt-6.2-sol")
+            self.assertEqual(payload["model"],"google/gemini-helium")
             self.assertEqual(payload["response_format"]["type"],"json_schema")
             self.assertNotIn("test-only",json.dumps(payload))
             l.writer_text(l.WriteRequest.model_validate(req),None,
@@ -674,7 +925,7 @@ class ListingsTest(unittest.TestCase):
                    fact_sheet=[dict(field="Material", value="PRIVATE_PENDING"),
                                dict(field="Production", value="PRIVATE_SKIP", status="excluded")])
         def ask(prompts):
-            with patch.object(l, "writer_text", return_value=json.dumps(dict(
+            with patch.object(self.app, "get_genai_client"), patch.object(l, "writer_text", return_value=json.dumps(dict(
                     prompts=prompts, observations=[], match="consistent"))) as writer:
                 r = self.client.post("/api/listings/generate", json=req)
             self.assertEqual(r.status_code, 200, r.text)

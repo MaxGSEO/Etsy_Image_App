@@ -1,3 +1,107 @@
+// Model choice belongs to this tab. Opening an old draft must never raise the price.
+const studioModel = (() => {
+  const el = id => document.getElementById(id);
+  const select = el('lsWriter'), login = el('planLogin'), plans = el('planModels');
+  const defaultWriter = select.value;
+  const planDefault = 'chatgpt/gpt-6.2-sol';
+  let connected = false;
+
+  function describe() {
+    el('modelSource').textContent = select.value.startsWith('chatgpt/') ? 'ChatGPT plan usage' :
+      select.value && select.value !== 'google-direct' ? 'OpenRouter · paid' : 'Google API · paid';
+  }
+  select.addEventListener('change', describe);
+
+  async function account(action) {
+    const res = await fetch('/api/listings/chatgpt/' + action, {method:'POST'});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'ChatGPT connection failed.');
+    return data;
+  }
+
+  function update(data) {
+    connected = data.connected;
+    plans.replaceChildren(...Object.entries(data.models).map(([id, name]) => new Option(name, 'chatgpt/' + id)));
+    plans.hidden = !connected;
+    // Stay on the plan if Sol is unavailable. Never substitute paid OpenRouter GPT.
+    const available = [...plans.children];
+    select.value = connected
+      ? (available.find(option => option.value === planDefault) || available[0]).value
+      : select.options[0].value;
+    login.textContent = connected ? 'Disconnect ChatGPT' : 'Continue with ChatGPT';
+    login.hidden = false;
+    describe();
+  }
+
+  login.onclick = async () => {
+    login.disabled = true;
+    const popup = connected ? null : window.open('about:blank', '_blank');
+    try {
+      if (connected) {
+        update(await account('disconnect'));
+        showToast('ChatGPT disconnected. Check your selected model before continuing.');
+      } else {
+        if (!popup) throw new Error('Allow pop-ups to sign in with ChatGPT.');
+        popup.opener = null;
+        popup.location.replace((await account('start')).url);
+        for (let i=0; i<300; i++) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          const data = await account('session');
+          if (data.connected) {
+            update(data);
+            showToast('ChatGPT connected. Using ' + select.selectedOptions[0].text + ' on your plan.');
+            return;
+          }
+          if (popup.closed) break;
+        }
+        throw new Error('ChatGPT sign-in was not completed.');
+      }
+    } catch (error) {
+      showToast(error.message, true);
+    } finally {
+      login.disabled = false;
+    }
+  };
+
+  async function init() {
+    const res = await fetch('/api/listings/model-options');
+    if (!res.ok) throw new Error('Check Studio model configuration.');
+    const options = await res.json();
+
+    if (options.provider === 'google' || options.direct_available) {
+      const google=new Option('Google API · direct', 'google-direct');
+      if(options.provider==='google'){
+        if(options.router_available) select.prepend(google);
+        else el('routerModels').replaceWith(google);
+        select.value='google-direct';
+      } else select.append(google);
+    }
+    if (options.local) update(await account('session'));
+    else describe();
+    el('modelBar').hidden = false;
+    return options;
+  }
+  const ready = init();
+  ready.catch(error => { el('modelBar').hidden = false; el('modelSource').textContent = error.message; });
+  return {
+    options:ready,
+    async headers() {
+      const {local} = await ready;
+      if (login.disabled) throw new Error('Finish connecting or disconnecting ChatGPT before generating.');
+      // Another tab can change the session. Preserve manual choices within the same session.
+      if (local) {
+        const session = await account('session');
+        if (session.connected !== connected) {
+          update(session);
+          if (!connected) throw new Error('ChatGPT disconnected. Check the model before retrying.');
+        }
+      }
+      return select.value ? {'X-Studio-Model':select.value} : {};
+    },
+    savedWriter: () => select.value && select.value!=='google-direct' && !select.value.startsWith('chatgpt/') ? select.value : defaultWriter,
+  };
+})();
+
 // Listing mode shares the Studio gallery, upload endpoint, and review database.
 const listing = (() => {
   const $ = id => document.getElementById('ls' + id);
@@ -33,11 +137,13 @@ const listing = (() => {
   let dirty = false, busy = false, editingTags = true, initialized = false, missing = 0, stale = false;
 
   async function api(path, body, method = 'POST') {
+    const localAction = ['measure','assemble'].includes(body?.target) || (body?.target==='preset');
+    const modelHeaders = path === '/generate' && !localAction ? await studioModel.headers() : {};
     if (path === '/generate') body = {...body, pipeline: $('Pipeline').value};
     let res;
     try {
       res = await fetch('/api/listings' + path, body === undefined ? {} : {
-        method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+        method, headers: {'Content-Type': 'application/json', ...modelHeaders}, body: JSON.stringify(body),
       });
     } catch {
       throw new Error('Studio could not be reached. Keep this tab open and retry when the connection returns.');
@@ -824,6 +930,9 @@ const listing = (() => {
   }
 
   function pictures() {
+    $('QuickObservations').replaceChildren();
+    $('Rendered').replaceChildren();
+    presetView();
     const selected = photos.map((p, i) =>
       '<button data-photo="' + i + '" aria-label="Show reference ' + (i+1) + ' first"><img src="/api/outputs/' +
       encodeURIComponent(p) + '" alt="Product reference ' + (i+1) + '"></button>');
@@ -892,7 +1001,6 @@ const listing = (() => {
 
   async function refresh() {
     catalog = await api('');
-    $('WriterLabel').hidden = catalog.writer !== 'openrouter';
     void refreshEtsy();
     options($('Draft'), [['New listing', ''], ...catalog.drafts.map(d =>
       [[d.name, d.source, d.alternative_count ? d.alternative_count + ' alternatives' : '',
@@ -930,8 +1038,7 @@ const listing = (() => {
     $('Review').querySelector('ul').innerHTML = questions.map(q => '<li>' + escapeHtml(q) + '</li>').join('');
     $('Review').querySelector('summary').textContent = 'Before publishing · ' + questions.length;
     $('Source').textContent = (evidence.keywords.length ? 'Uses saved evidence. ' : '') +
-      (catalog.writer === 'openrouter' ? 'Writing uses OpenRouter. Decision 2 uses Google directly. ' :
-        'Writing uses the Gemini API. ') + 'Only include photos you want to send.';
+      'Only include photos you want to send to the selected model.';
     $('Write').textContent = evidence.keywords.length ? 'Draft with saved research' : 'Draft from facts';
     $('Meta').textContent = 'Etsy US · English  /  ' + evidence.source +
       (evidence.date ? ' · ' + evidence.date : '') + (stale ? ' · Check research against edited facts' : '');
@@ -1998,7 +2105,7 @@ const listing = (() => {
   const locks = [...workspace.querySelectorAll('[data-lock-copy]')];
   let directives = new Map(), editUndo = [], editPreview = null;
   function settings() {
-    return {writer:$('Writer').value, keywords:[...directives.values()], length:$('Length').value, tone:$('Tone').value,
+    return {writer:studioModel.savedWriter(), keywords:[...directives.values()], length:$('Length').value, tone:$('Tone').value,
       instructions:$('Directions').value, locked:locks.filter(x=>x.checked).map(x=>x.dataset.lockCopy),
       sections:[...$('Sections').querySelectorAll('input:checked')].map(x=>x.value)};
   }
@@ -2006,7 +2113,6 @@ const listing = (() => {
     directives = new Map((editor.keywords || []).map(x=>[key(x.phrase),x]));
     editUndo = [];
     $('UndoEdit').disabled = true;
-    $('Writer').value = editor.writer || 'openai/gpt-6.2-sol';
     $('Length').value = editor.length || 'Standard';
     $('Tone').value = editor.tone || 'Natural';
     $('Directions').value = editor.instructions || '';
@@ -2248,6 +2354,7 @@ const listing = (() => {
     review();
     toggle(false);
     change();
+    if (proposal?.quick) showStage('copy');
     if (!silent) showToast('Draft updated. Review the details before publishing.');
   }
 
@@ -2422,6 +2529,7 @@ const listing = (() => {
     run('Adding photo…', async () => {
       if (photos.length >= 20) throw new Error('Remove a photo before adding another.');
       const fd = new FormData();
+      fd.append('preserve_alpha','true');
       fd.append('file', file);
       fd.append('product_id', $('Sku').value);
       const res = await fetch('/api/upload', {method: 'POST', body: fd});
@@ -2474,9 +2582,191 @@ const listing = (() => {
     $('Rewrite').value = '';
     if (target) editCopy(target);
   };
+  // Use the existing proposal dialog, locks, revision history and gallery.
+  const briefLabels = {includes:'Product and included pieces',excludes:'Exclusions',material:'Material',
+    color:'Color',size:'Dimensions',visual:'Visual notes',use:'Use',finish:'Finish',condition:'Condition',
+    production:'Production',care:'Care',components:'Components'};
+  function briefValues() {
+    const values = {}, notes = [];
+    const names = {contents:'includes',product:'includes',dimensions:'size','visual notes':'visual',
+      details:'visual',exclusions:'excludes','product and included pieces':'includes'};
+    function add(label,value) {
+      const id = names[label] || label;
+      if (Object.hasOwn(briefLabels,id)) {
+        if (value && values[id]!==value) values[id]=[values[id],value].filter(Boolean).join('. ');
+      } else if (value) notes.push(value);
+    }
+    for (const row of factSheet) if (row.status==='confirmed') add(row.field.toLowerCase(),row.value);
+    for (const line of $('Facts').value.split(/\n/).map(s=>s.trim()).filter(Boolean)) {
+      const m = line.match(/^([^:]+):\s*(.*)$/);
+      if (m) add(m[1].trim().toLowerCase(),m[2]);
+      else if (!values.includes) values.includes=line;
+      else notes.push(line);
+    }
+    if (notes.length) add('visual',notes.join('. '));
+    return values;
+  }
+  function route() {
+    const value=$('Writer').value;
+    if(!value) throw new Error('Choose an available model first.');
+    return {model:value==='google-direct'?'gemini-4-hydrogen':value,
+      paid:!value.startsWith('chatgpt/')};
+  }
+  const routeLabel = r => r.model+' · '+(r.paid?'paid API':'ChatGPT plan allowance')+' · one request';
+  let briefRoute;
+  $('QuickStart').onclick = () => run('Checking facts…',async()=>{
+    const product=readProduct();
+    if(product.contents==='unsure') throw new Error('Confirm what ships first.');
+    await studioModel.headers();
+    briefRoute=route();
+    const facts=briefValues();
+    $('BriefFields').innerHTML=Object.entries(briefLabels).map(([key,label])=>
+      '<label>'+label+'<input class="text-input" maxlength="500" data-fact="'+key+'"></label>').join('');
+    for (const el of $('BriefFields').querySelectorAll('input')) el.value=facts[el.dataset.fact]||'';
+    $('BriefRoute').textContent=routeLabel(briefRoute)+'. Changes here apply to this request only.';
+    $('Brief').showModal();
+    $('Brief').scrollTop=0;
+  });
+  $('BackQuick').onclick=()=>$('Brief').close();
+  $('WriteQuick').onclick=()=>{
+    const facts=Object.fromEntries([...$('BriefFields').querySelectorAll('input')].map(el=>[el.dataset.fact,el.value.trim()]).filter(pair=>pair[1]));
+    if(!facts.includes){$('BriefFields').querySelector('input').focus();return;}
+    $('Brief').close();
+    run('Writing one draft…',async()=>{
+      const result=await api('/generate',{target:'quick',field:$('QuickScope').value,confirmed:true,facts,...briefRoute});
+      pendingReview=null;editPreview=null;
+      proposal={...result.changes,quick:result,brief:facts,questions:result.questions,explanations:[]};
+      $('ProposalTitle').textContent='Quick draft · '+result.model;
+      $('Comparison').hidden=true;
+      const lines=['<p>Review the suggestions. Unchecked fields stay unchanged.</p>'];
+      const option=(key,label,text,issues=[])=>{
+        const blocked=issues.length || settings().locked.includes(key);
+        lines.push('<label><input type="checkbox" value="'+key+'" '+(blocked?'disabled':'checked')+'> '+escapeHtml(label)+'</label><p>'+escapeHtml(text)+'</p>');
+        if(blocked) lines.push('<p class="r1-warning">'+escapeHtml(issues.join(' ')||'Field locked')+'</p>');
+      };
+      for(const [name,text] of Object.entries(result.changes)){
+        if(name==='description' && result.parts.length){
+          for(const part of result.parts) option('part-'+part.id,part.id.replace('facts.',''),part.text,
+            settings().locked.includes(name)?['Description locked']:part.warnings);
+        } else option(name,'Replace '+name,Array.isArray(text)?text.join(', '):text,result.warnings[name]);
+      }
+      for(const [label,list] of [['Added',result.added_tags],['Omitted',result.omitted_tags],['Seller questions',result.questions]]) {
+        if(list?.length) lines.push('<p>'+label+' · '+escapeHtml(list.join(' / '))+'</p>');
+      }
+      $('Suggestions').innerHTML=lines.join('');
+      $('Proposal').showModal();$('Proposal').scrollTop=0;
+    });
+  };
+  async function observe(target) {
+    const ids=photos.slice(0,3);
+    if(!ids.length) throw new Error('Add an original reference first.');
+    const remote=target==='observe';
+    if(remote) await studioModel.headers();
+    const choice=remote?route():{};
+    if(remote&&!confirm('Send '+ids.length+' original photo(s) to '+routeLabel(choice)+'?')) return;
+    const result=await api('/generate',{target,photo_ids:ids,...choice});
+    const container=$('QuickObservations');
+    container.replaceChildren();
+    result.palettes?.forEach((colors,i)=>{
+      const line=document.createElement('p');
+      line.textContent='Photo '+(i+1)+' · sampled colors '+colors.join(', ');
+      container.append(line);
+    });
+    for(const row of result.observations){
+      const line=document.createElement('p');
+      line.textContent='Photo '+row.photo+' · '+row.detail+' ';
+      if(!row.blocked){
+        const button=document.createElement('button');
+        button.textContent='Confirm detail';button.className='text-btn';
+        button.onclick=()=>{
+          const field=$('Facts'), value=[field.value.trim(),'Visual notes: '+row.detail].filter(Boolean).join('\n');
+          if(value.length>4000) return showToast('Shorten the confirmed facts first.',true);
+          field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));button.disabled=true;
+        };
+        line.append(button);
+      } else line.append('Check independently before using.');
+      container.append(line);
+    }
+    container.append(result.questions.join(' ')||(!result.observations.length?'No distinct feature detected.':''));
+  }
+  $('LocalVision').onclick=()=>run('Checking the silhouette…',()=>observe('measure'));
+  $('Observe').onclick=()=>run('Reading original photos…',()=>observe('observe'));
+  let presetCatalog;
+  const rect=()=>Object.fromEntries(['x','y','width','height'].map((key,i)=>[key,Number($('XYWH'[i]).value)/100]));
+  function outline(){
+    const a=rect();
+    for(const [prop,k] of Object.entries({left:'x',top:'y',width:'width',height:'height'})) $('Outline').style[prop]=a[k]*100+'%';
+  }
+  for(const k of 'XYWH') $(k).oninput=outline;
+  function presetView(){
+    if(!presetCatalog?.presets || !photos) return;
+    const spec=presetCatalog.presets.find(p=>p.id===$('Preset').value);
+    const paid=spec.operation==='background';
+    $('PresetInfo').textContent=spec.instruction+' Reference order · '+spec.roles.join(', ');
+    $('ContextWrap').hidden=!spec.requires_context;
+    $('Area').hidden=!photos.length;
+    $('FrameOptions').hidden=spec.operation==='crop';
+    $('AreaHint').textContent=paid?'Outline the product with a small margin.':'Choose the area to keep · minimum 600 × 600 px.';
+    if(photos.length) $('QuickSource').src='/api/outputs/'+encodeURIComponent(photos[0]);
+    $('Render').textContent=paid?'Generate · estimated $'+presetCatalog.image_estimate:'Create locally · free';
+    $('Render').disabled=photos.length<spec.roles.length;
+    outline();
+  }
+  $('Preset').onchange=()=>{
+    const pad=presetCatalog.presets.find(p=>p.id===$('Preset').value).operation==='background'?2:0;
+    $('X').value=$('Y').value=pad;$('W').value=$('H').value=100-2*pad;presetView();
+  };
+  studioModel.options.then(data=>{
+    if(!data.presets) return;
+    presetCatalog=data;
+    $('Preset').replaceChildren(...data.presets.map(p=>new Option(p.name,p.id)));
+    $('Preset').value='detail';$('Preset').onchange();
+  }).catch(()=>{$('Render').disabled=true;});
+  $('Render').onclick=()=>run('Preparing the selected photo…',async()=>{
+    const spec=presetCatalog.presets.find(p=>p.id===$('Preset').value);
+    const paid=spec.operation==='background';
+    const ids=photos.slice(0,spec.roles.length);
+    const facts=spec.id==='included'?briefValues():{};
+    const message=spec.name+' · '+spec.roles.map((role,i)=>role+' = '+ids[i]).join(', ')+
+      (spec.id==='included'?'\nConfirm every supplied piece matches '+(facts.includes||'the confirmed contents'):'')+
+      (paid?'\nSend to '+presetCatalog.image_model+' · paid Google API, estimated $'+presetCatalog.image_estimate+'?':'\nCreate a new local version?');
+    if(!confirm(message)) return;
+    const record=await api('/generate',{target:'preset',preset:spec.id,confirmed:true,facts,sku:$('Sku').value,
+      photo_ids:ids,rect:rect(),context:$('Context').value,look:$('Look').value,framing:$('Framing').value,
+      paid,model:paid?presetCatalog.image_model:'local'});
+    const img=document.createElement('img');img.alt=spec.name;img.src='/api/outputs/'+encodeURIComponent(record.image_id);
+    const add=document.createElement('button');add.className='ghost-btn';add.textContent='Add to buyer photos';
+    add.onclick=()=>{
+      if(buyer.length>=20)return showToast('Choose up to 20 photos.',true);
+      undo={buyer:buyer.slice(),selected};selected=buyer.length;
+      buyer.push({image_id:record.image_id,operation:record.operation,review_status:record.review_status,alt:'',original:false});
+      add.disabled=true;change('buyer photos');drawBuyer();showStage('photos');
+    };
+    $('Rendered').replaceChildren(img,add,'Review this version in Gallery & Team before export.');
+    await refreshDatabaseLists();
+  });
+
   $('Cancel').onclick = () => $('Proposal').close();
   $('Accept').onclick = () => {
     const selected = [...$('Suggestions').querySelectorAll('input[type=checkbox]:checked')].map(input => input.value);
+    if (proposal?.quick) {
+      if (!selected.length) return;
+      const currentProposal=proposal;
+      const names=selected.filter(k=>fields.includes(k));
+      const ids=selected.filter(k=>k.startsWith('part-')).map(k=>k.slice(5));
+      $('Proposal').close();
+      run('Checking selected sections…',async()=>{
+        if(ids.length){
+          const data=await api('/generate',{target:'assemble',confirmed:true,facts:currentProposal.brief,
+            parts:currentProposal.quick.parts,selected:ids,current_text:readCopy().description});
+          currentProposal.description=data.description;
+          names.push('description');
+        }
+        if(currentProposal!==proposal) throw new Error('Draft changed. Reopen the suggestion.');
+        apply(names);
+      });
+      return;
+    }
     if (editPreview) {
       const option=editPreview.result.options[Number($('Suggestions').querySelector('input[name=leOption]:checked').value)];
       const blocked=selected.some(k=>settings().locked.includes(k) && JSON.stringify(option[k])!==JSON.stringify(readCopy()[k]));

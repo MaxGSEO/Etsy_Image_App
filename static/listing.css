@@ -429,3 +429,20 @@
 .le-options ins {color:#aee3bb;text-decoration:none;background:#71d49c13}
 .le-old del {color:#ffb8a4}
 @media(max-width:580px){.le-controls{grid-template-columns:1fr}.le{padding:10px}.le .ls-row>*{max-width:100%}}
+
+.r1-panel{padding:16px;border:1px solid var(--border-strong);border-radius:14px;background:#2a2018;color:var(--text-main);margin:12px 0}
+.r1-panel summary{cursor:pointer;font-weight:600}
+.r1-panel p,.r1-panel label{display:block;font-size:14px;line-height:1.5;margin:10px 0}
+.r1-panel .ls-row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.r1-panel input:not([type=checkbox]),.r1-panel select{width:100%;min-width:0;background:#1d1712;border:1px solid var(--border-strong);border-radius:8px;padding:9px;color:inherit}
+.r1-panel .ls-row select{flex:1 1 110px}
+#lsBrief{width:min(94%,650px);max-height:88vh;overflow:auto;margin:auto}
+#lsBrief::backdrop{background:#000a}
+.r1-panel [hidden]{display:none!important}
+.r1-bounds{position:relative;overflow:hidden}
+#lsQuickSource,#lsRendered img{display:block;width:100%;height:auto}
+#lsOutline{position:absolute;border:2px solid #ffcf73;box-shadow:0 0 0 100vw #0006}
+.r1-coords{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#lsSuggestions p{white-space:pre-wrap;overflow-wrap:anywhere}
+#lsSuggestions .r1-warning{color:#ffd19a}
+#lsBrief .ls-actions{position:sticky;bottom:0;padding:12px 0;background:#2a2018}

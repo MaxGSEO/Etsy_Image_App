@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
-  <link rel="stylesheet" href="/static/listing.css?v=guided-2" />
+  <link rel="stylesheet" href="/static/styles.css?v=studio-r1-1" />
+  <link rel="stylesheet" href="/static/listing.css?v=studio-r1-1" />
 </head>
 <body>
   <div class="ambient-bg"></div>
@@ -64,6 +64,23 @@
         </button>
       </div>
     </header>
+    <div class="model-bar" id="modelBar" hidden>
+      <label for="lsWriter">Text &amp; vision</label>
+      <select id="lsWriter">
+        <optgroup id="routerModels" label="OpenRouter · paid">
+          <option value="google/gemini-helium">Gemini Helium</option>
+          <option value="google/gemini-4-neon">Gemini 4 Neon</option>
+          <option value="google/gemini-4-carbon">Gemini 4 Carbon</option>
+          <option value="minimax/minimax-m4">MiniMax M4</option>
+          <option value="anthropic/claude-sonnet-5.6">Claude Sonnet 5.6</option>
+          <option value="openai/gpt-6.2-sol">GPT-6.2 Sol</option>
+        </optgroup>
+        <optgroup id="planModels" label="ChatGPT plan" hidden></optgroup>
+      </select>
+      <button class="ghost-btn" type="button" id="planLogin" hidden>Continue with ChatGPT</button>
+      <span id="modelSource" role="status"></span>
+      <span>Image generation and Decision 2 use Google separately.</span>
+    </div>
 
     <!-- Main Editor Workspace -->
     <main id="editorWorkspace" class="workspace">
@@ -155,7 +172,7 @@
               <label for="genPrompt">Generation Prompt</label>
               <div class="magic-inline-controls">
                 <button id="btnUndoMagicGen" type="button" class="mini-link-btn muted hidden" title="Restore original prompt">Undo</button>
-                <button id="btnMagicPrompt" type="button" class="magic-btn" title="Expand a brief idea (any language) into a studio-grade English prompt using your attached references (~$0.003)">
+                <button id="btnMagicPrompt" type="button" class="magic-btn" title="Expand a brief idea (any language) into a studio-grade English prompt using your attached references">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
                   <span>Magic Prompt</span>
                 </button>
@@ -224,7 +241,7 @@
         <section id="panel-select" class="tool-panel">
           <div class="panel-header">
             <h2>Select</h2>
-            <button id="btnReanalyze" class="text-btn" title="Re-run component detection (~$0.005)">
+            <button id="btnReanalyze" class="text-btn" title="Re-run component detection">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
               Detect
             </button>
@@ -266,7 +283,7 @@
                 <label for="componentPrompt">How would you like to edit this component?</label>
                 <div class="magic-inline-controls">
                   <button id="btnUndoMagicComp" type="button" class="mini-link-btn muted hidden" title="Restore original note">Undo</button>
-                  <button id="btnRefineCompPrompt" type="button" class="magic-btn" title="Refine your rough edit note into a precise English instruction for Nano Banana 3 (~$0.002)">
+                  <button id="btnRefineCompPrompt" type="button" class="magic-btn" title="Refine your rough edit note into a precise English instruction for Nano Banana 3">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
                     <span>Refine</span>
                   </button>
@@ -880,6 +897,25 @@
           </div>
           <button class="ghost-btn full" id="lsOpenSheet">Smart Confirmation · ข้อมูลสินค้า</button>
           <p id="lsSheetCount"></p>
+          <details id="lsQuick" class="r1-panel" open>
+            <summary>Quick draft &amp; photo tools</summary>
+            <p>Use confirmed English facts. Review before applying. No keyword research or automatic retries.</p>
+            <div class="ls-row"><select aria-label="Writing scope" id="lsQuickScope"><option value="all">Full draft</option><option value="copy">Title and description</option><option value="title">Title</option><option value="tags">Tags</option><option value="description">Description</option></select>
+            <button class="primary-btn" id="lsQuickStart">Review facts</button></div>
+            <details id="lsTools"><summary>Photo analysis &amp; presets</summary>
+              <p>Use the original uploads in the reference strip above. Move the product to position 1.</p>
+              <div class="ls-row"><button id="lsLocalVision" class="ghost-btn">Local analysis · free</button><button id="lsObserve" class="ghost-btn">Ask vision model</button></div>
+              <div id="lsQuickObservations" aria-live="polite"></div>
+              <label>Photo preset<select id="lsPreset"></select></label>
+              <p id="lsPresetInfo"></p>
+              <label id="lsContextWrap">Setting<input id="lsContext" class="text-input" maxlength="300"></label>
+              <div class="ls-row" id="lsFrameOptions"><select aria-label="Light" id="lsLook"><option>Neutral</option><option>Warm</option></select><select aria-label="Canvas" id="lsFraming"><option value="original">Original ratio</option><option value="square">Square</option></select></div>
+              <div id="lsArea"><p id="lsAreaHint"></p><div class="r1-bounds"><img id="lsQuickSource" alt="Reference 1"><div id="lsOutline"></div></div>
+              <div class="r1-coords"><label>Left %<input type="number" min="0" max="99" value="2" id="lsX"></label><label>Top %<input type="number" min="0" max="99" value="2" id="lsY"></label><label>Width %<input type="number" min="1" max="100" value="96" id="lsW"></label><label>Height %<input type="number" min="1" max="100" value="96" id="lsH"></label></div></div>
+              <button id="lsRender" class="ghost-btn full">Create photo</button>
+              <div id="lsRendered" aria-live="polite"></div>
+            </details>
+          </details>
           <details id="lsIntake" open>
             <summary>Product details</summary>
             <label>Working name<input class="text-input" id="lsName" maxlength="140" placeholder="What are you selling?" /></label>
@@ -941,17 +977,6 @@
               <button class="text-btn" id="lsEditHistory">History</button>
             </div>
             <div class="le-controls">
-              <label id="lsWriterLabel" hidden>Listing writer · OpenRouter
-                <select id="lsWriter">
-                  <option value="openai/gpt-6.2-sol">GPT-6.2 Sol · Default</option>
-                  <option value="google/gemini-4-neon">Gemini 4 Neon</option>
-                  <optgroup label="Other writers">
-                    <option value="google/gemini-helium">Gemini Helium</option>
-                    <option value="anthropic/claude-opus-5.5">Claude Opus 5.5</option>
-                    <option value="minimax/minimax-m4">MiniMax M4</option>
-                  </optgroup>
-                </select>
-              </label>
               <label>Length<select id="lsLength"><option value="Short">Short · 50–80</option><option value="Standard" selected>Standard · 100–160</option><option value="Detailed">Detailed · 180–250</option></select></label>
               <label>Tone<select id="lsTone"><option>Natural</option><option>Warm</option><option>Premium</option></select></label>
             </div>
@@ -1142,6 +1167,13 @@
         </div>
         <footer><span>Apply changes, then save a revision with Save draft.</span><button id="lsKmApply" class="primary-btn">Apply changes</button></footer>
       </dialog>
+      <dialog id="lsBrief" class="r1-panel">
+        <h2>Confirm the brief</h2>
+        <p>Only the values below go to the writer. Check the product, quantities and any exclusions. Leave uncertain details blank.</p>
+        <div id="lsBriefFields"></div>
+        <p id="lsBriefRoute"></p>
+        <div class="ls-actions"><button class="primary-btn" id="lsWriteQuick">Confirm &amp; generate</button><button class="ghost-btn" id="lsBackQuick">Cancel</button></div>
+      </dialog>
       <dialog id="lsProposal">
         <h2 id="lsProposalTitle">Review suggested changes</h2>
         <div id="lsComparison" hidden></div>
@@ -1218,8 +1250,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/listing.js?v=guided-2"></script>
+  <script src="/static/listing.js?v=studio-r1-1"></script>
   <script src="/static/pod.js?v=3"></script>
-  <script src="/static/app.js?v=protected-1"></script>
+  <script src="/static/app.js?v=studio-r1-1"></script>
 </body>
 </html>

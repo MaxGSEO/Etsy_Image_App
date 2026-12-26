@@ -835,7 +835,7 @@ async function handleMagicPrompt() {
   });
 
   try {
-    const res = await fetch('/api/enhance-prompt', { method: 'POST', body: fd });
+    const res = await fetch('/api/enhance-prompt', { method: 'POST', headers: await studioModel.headers(), body: fd });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Magic Prompt failed');
 
@@ -843,7 +843,7 @@ async function handleMagicPrompt() {
     el.genPrompt.value = data.enhanced_prompt;
     el.btnUndoMagicGen.classList.remove('hidden');
     const refMsg = data.references_inspected > 0 ? ` using ${data.references_inspected} ref(s)` : '';
-    showToast(`Prompt enhanced${refMsg} (~$0.003). Review or tweak before generating.`);
+    showToast(`Prompt enhanced${refMsg}${data.estimated_cost_usd == null ? "" : " (~$" + data.estimated_cost_usd + ")"}. Review or tweak before generating.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {
@@ -868,7 +868,7 @@ async function handleRefineComponentPrompt() {
   try {
     const res = await fetch('/api/refine-edit-prompt', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...await studioModel.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify({
         image_id: state.currentImage.image_id,
         prompt: raw,
@@ -883,7 +883,7 @@ async function handleRefineComponentPrompt() {
     state.lastRawCompPrompt = raw;
     el.componentPrompt.value = data.enhanced_prompt;
     el.btnUndoMagicComp.classList.remove('hidden');
-    showToast('Edit instruction refined (~$0.002). Review before applying.');
+    showToast(`Edit instruction refined${data.estimated_cost_usd == null ? "" : " (~$" + data.estimated_cost_usd + ")"}. Review before applying.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {
@@ -957,7 +957,7 @@ async function analyzeCurrentImage(force = false) {
   try {
     const res = await fetch('/api/analyze-components', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...await studioModel.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ image_id: imageId, force }),
     });
     const data = await res.json();

@@ -1,0 +1,408 @@
+[
+  {
+    "sku": "ASHTRAY-001",
+    "version": 10,
+    "facts": {
+      "facts.color": "Black",
+      "facts.includes": "Round black ashtray",
+      "facts.size": "4.6 cm high, 10.8 cm wide, 10.8 cm deep",
+      "facts.visual": "A silver-tone elephant motif and braided trim decorate the ashtray."
+    },
+    "raw": {
+      "title": {
+        "value": "Ashtray in Black with Silver-Tone Elephant Motif",
+        "sources": [
+          "facts.includes",
+          "facts.color",
+          "facts.visual"
+        ]
+      },
+      "description": {
+        "value": "A silver-tone elephant motif stands out against this round black ashtray, while the braided trim adds a detail to notice up close.",
+        "sources": [
+          "facts.includes",
+          "facts.color",
+          "facts.visual"
+        ]
+      },
+      "tags": {
+        "value": [
+          "round black ashtray",
+          "elephant ashtray",
+          "braided trim ashtray"
+        ],
+        "sources": [
+          "facts.includes",
+          "facts.color",
+          "facts.visual"
+        ]
+      },
+      "questions": [
+        "What material is the ashtray body made of?"
+      ]
+    }
+  },
+  {
+    "sku": "ASHTRAY-001",
+    "version": 9,
+    "facts": {
+      "facts.color": "Black",
+      "facts.includes": "Round black ashtray",
+      "facts.size": "4.6 cm high, 10.8 cm wide, 10.8 cm deep",
+      "facts.visual": "A silver-tone elephant motif and braided trim decorate the ashtray."
+    },
+    "raw": {
+      "title": {
+        "value": "Round Black Ashtray, Silver-Tone Elephant Motif, 10.8 cm Wide",
+        "sources": [
+          "facts.includes",
+          "facts.color",
+          "facts.visual",
+          "facts.size"
+        ]
+      },
+      "description": {
+        "value": "A silver-tone elephant motif stands out against the black of this round ashtray. The trim has a braided pattern.",
+        "sources": [
+          "facts.visual",
+          "facts.includes",
+          "facts.color"
+        ]
+      },
+      "tags": {
+        "value": [
+          "elephant ashtray",
+          "round black ashtray",
+          "braided trim ashtray"
+        ],
+        "sources": [
+          "facts.visual",
+          "facts.includes",
+          "facts.color"
+        ]
+      },
+      "questions": [
+        "What is the ashtray made of?"
+      ]
+    }
+  },
+  {
+    "sku": "BELL-ELP-002-CREST",
+    "version": 9,
+    "facts": {
+      "facts.color": "Dark green",
+      "facts.includes": "Dark green hanging bell on a dark wooden stand",
+      "facts.visual": "The bell has an elephant relief. The stand has a carved crest."
+    },
+    "raw": {
+      "title": {
+        "value": "Hanging Bell, Elephant Relief, Dark Wooden Stand",
+        "sources": [
+          "facts.includes",
+          "facts.visual"
+        ]
+      },
+      "description": {
+        "value": "An elephant relief stands out on this dark green hanging bell. The bell comes on a dark wooden stand with a carved crest.",
+        "sources": [
+          "facts.visual",
+          "facts.includes",
+          "facts.color"
+        ]
+      },
+      "tags": {
+        "value": [
+          "elephant relief bell",
+          "bell on wooden stand",
+          "green hanging bell",
+          "carved crest bell"
+        ],
+        "sources": [
+          "facts.visual",
+          "facts.includes",
+          "facts.color"
+        ]
+      },
+      "questions": [
+        "What material is the bell itself made of?"
+      ]
+    }
+  },
+  {
+    "sku": "BELL-ELP-002-CREST",
+    "version": 10,
+    "facts": {
+      "facts.color": "Dark green",
+      "facts.includes": "Dark green hanging bell on a dark wooden stand",
+      "facts.visual": "The bell has an elephant relief. The stand has a carved crest."
+    },
+    "raw": {
+      "title": {
+        "value": "Dark Green Hanging Bell with Elephant Relief",
+        "sources": [
+          "facts.color",
+          "facts.includes",
+          "facts.visual"
+        ]
+      },
+      "description": {
+        "value": "An elephant relief stands out on this dark green hanging bell, which hangs from a dark wooden stand with a carved crest.",
+        "sources": [
+          "facts.color",
+          "facts.includes",
+          "facts.visual"
+        ]
+      },
+      "tags": {
+        "value": [
+          "elephant relief bell",
+          "bell on wooden stand",
+          "green hanging bell"
+        ],
+        "sources": [
+          "facts.visual",
+          "facts.includes",
+          "facts.color"
+        ]
+      },
+      "questions": [
+        "What material is the bell made of?"
+      ]
+    }
+  },
+  {
+    "sku": "DIORAMA-ELP-001",
+    "version": 9,
+    "facts": {
+      "facts.includes": "Five miniature elephants and three trees on a wooden base",
+      "facts.size": "9 cm high, 14 cm wide, 5 cm deep",
+      "facts.visual": "The diorama shows an elephant herd."
+    },
+    "raw": {
+      "title": {
+        "value": "Elephant Herd Diorama, Wooden Base, 14 cm wide",
+        "sources": [
+          "facts.visual",
+          "facts.includes",
+          "facts.size"
+        ]
+      },
+      "description": {
+        "value": "This diorama shows an elephant herd, with five miniature elephants and three trees on a wooden base.",
+        "sources": [
+          "facts.visual",
+          "facts.includes"
+        ]
+      },
+      "tags": {
+        "value": [
+          "wooden base diorama",
+          "elephant decor",
+          "elephant diorama",
+          "herd diorama",
+          "miniature elephants"
+        ],
+        "sources": [
+          "facts.visual",
+          "facts.includes"
+        ]
+      },
+      "questions": []
+    }
+  },
+  {
+    "sku": "DIORAMA-ELP-001",
+    "version": 10,
+    "facts": {
+      "facts.includes": "Five miniature elephants and three trees on a wooden base",
+      "facts.size": "9 cm high, 14 cm wide, 5 cm deep",
+      "facts.visual": "The diorama shows an elephant herd."
+    },
+    "raw": {
+      "title": {
+        "value": "Elephant Herd Diorama on a Wooden Base, 14 cm wide",
+        "sources": [
+          "facts.visual",
+          "facts.includes",
+          "facts.size"
+        ]
+      },
+      "description": {
+        "value": "This diorama shows an elephant herd, with miniature elephants and trees sharing the same wooden base.",
+        "sources": [
+          "facts.visual",
+          "facts.includes"
+        ]
+      },
+      "tags": {
+        "value": [
+          "elephant diorama",
+          "elephant herd scene",
+          "wooden base diorama"
+        ],
+        "sources": [
+          "facts.visual",
+          "facts.includes"
+        ]
+      },
+      "questions": [
+        "What color are the miniature elephants?"
+      ]
+    }
+  },
+  {
+    "sku": "FIGURINE-YAK-001",
+    "version": 10,
+    "facts": {
+      "facts.includes": "Thai guardian head figurine",
+      "facts.size": "3.3 cm high, 2.2 cm wide, 2.1 cm deep"
+    },
+    "raw": {
+      "title": {
+        "value": "Thai Guardian Head Figurine, 3.3 cm High",
+        "sources": [
+          "facts.includes",
+          "facts.size"
+        ]
+      },
+      "description": {
+        "value": "This figurine depicts the head of a Thai guardian.",
+        "sources": [
+          "facts.includes"
+        ]
+      },
+      "tags": {
+        "value": [
+          "guardian figurine",
+          "head figurine",
+          "thai figurine"
+        ],
+        "sources": [
+          "facts.includes"
+        ]
+      },
+      "questions": [
+        "What color is the figurine?"
+      ]
+    }
+  },
+  {
+    "sku": "FIGURINE-YAK-001",
+    "version": 9,
+    "facts": {
+      "facts.includes": "Thai guardian head figurine",
+      "facts.size": "3.3 cm high, 2.2 cm wide, 2.1 cm deep"
+    },
+    "raw": {
+      "title": {
+        "value": "Thai guardian head figurine, 3.3 cm high",
+        "sources": [
+          "facts.includes",
+          "facts.size"
+        ]
+      },
+      "description": {
+        "value": "This Thai guardian head figurine depicts just the guardian’s head.",
+        "sources": [
+          "facts.includes"
+        ]
+      },
+      "tags": {
+        "value": [
+          "guardian figurine",
+          "head figurine",
+          "thai figurine"
+        ],
+        "sources": [
+          "facts.includes"
+        ]
+      },
+      "questions": [
+        "What material is the figurine made of?"
+      ]
+    }
+  },
+  {
+    "sku": "WOOD-HND-001",
+    "version": 9,
+    "facts": {
+      "facts.color": "Dark brown",
+      "facts.includes": "Dark brown carved wooden hand on a black stand",
+      "facts.size": "18.1 cm high, 6 cm wide, 6 cm deep",
+      "facts.visual": "The hand is dark brown. The stand is black."
+    },
+    "raw": {
+      "title": {
+        "value": "Carved Wooden Hand, Black Stand, 18.1 cm High",
+        "sources": [
+          "facts.includes",
+          "facts.visual",
+          "facts.size"
+        ]
+      },
+      "description": {
+        "value": "This dark brown carved wooden hand is on a black stand.",
+        "sources": [
+          "facts.includes",
+          "facts.visual"
+        ]
+      },
+      "tags": {
+        "value": [
+          "carved wooden hand",
+          "hand on stand",
+          "dark brown hand"
+        ],
+        "sources": [
+          "facts.includes",
+          "facts.visual"
+        ]
+      },
+      "questions": [
+        "What pose is the hand making?"
+      ]
+    }
+  },
+  {
+    "sku": "WOOD-HND-001",
+    "version": 10,
+    "facts": {
+      "facts.color": "Dark brown",
+      "facts.includes": "Dark brown carved wooden hand on a black stand",
+      "facts.size": "18.1 cm high, 6 cm wide, 6 cm deep",
+      "facts.visual": "The hand is dark brown. The stand is black."
+    },
+    "raw": {
+      "title": {
+        "value": "Carved Wooden Hand in Dark Brown on a Black Stand",
+        "sources": [
+          "facts.includes",
+          "facts.color",
+          "facts.visual"
+        ]
+      },
+      "description": {
+        "value": "On the included black stand sits this dark brown carved wooden hand.",
+        "sources": [
+          "facts.includes",
+          "facts.visual"
+        ]
+      },
+      "tags": {
+        "value": [
+          "carved wooden hand",
+          "hand on stand",
+          "dark brown hand"
+        ],
+        "sources": [
+          "facts.includes",
+          "facts.color",
+          "facts.visual"
+        ]
+      },
+      "questions": [
+        "How are the fingers posed?"
+      ]
+    }
+  }
+]

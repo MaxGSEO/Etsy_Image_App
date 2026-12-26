@@ -1,0 +1,102 @@
+[
+  {
+    "sku": "ASHTRAY-001",
+    "text": "The elephant motif is silver-tone.",
+    "unsupported": false
+  },
+  {
+    "sku": "ASHTRAY-001",
+    "text": "The elephant motif is sterling silver.",
+    "unsupported": true
+  },
+  {
+    "sku": "ASHTRAY-001",
+    "text": "The ashtray is 4.6 cm high.",
+    "unsupported": false
+  },
+  {
+    "sku": "ASHTRAY-001",
+    "text": "The ashtray is 9 cm high.",
+    "unsupported": true
+  },
+  {
+    "sku": "BELL-ELP-002-CREST",
+    "text": "The bell is dark green.",
+    "unsupported": false
+  },
+  {
+    "sku": "BELL-ELP-002-CREST",
+    "text": "The bell is black.",
+    "unsupported": true
+  },
+  {
+    "sku": "BELL-ELP-002-CREST",
+    "text": "The stand is wooden.",
+    "unsupported": false
+  },
+  {
+    "sku": "BELL-ELP-002-CREST",
+    "text": "The bell is wooden.",
+    "unsupported": true
+  },
+  {
+    "sku": "DIORAMA-ELP-001",
+    "text": "Five miniature elephants and three trees on a wooden base.",
+    "unsupported": false
+  },
+  {
+    "sku": "DIORAMA-ELP-001",
+    "text": "Three miniature elephants and five trees on a wooden base.",
+    "unsupported": true
+  },
+  {
+    "sku": "DIORAMA-ELP-001",
+    "text": "The diorama is 14 cm wide.",
+    "unsupported": false
+  },
+  {
+    "sku": "DIORAMA-ELP-001",
+    "text": "The diorama is 9 cm wide.",
+    "unsupported": true
+  },
+  {
+    "sku": "FIGURINE-YAK-001",
+    "text": "Thai guardian head figurine.",
+    "unsupported": false
+  },
+  {
+    "sku": "FIGURINE-YAK-001",
+    "text": "Thai guardian head figurine made in Thailand.",
+    "unsupported": true
+  },
+  {
+    "sku": "FIGURINE-YAK-001",
+    "text": "The figurine is 3.3 cm high.",
+    "unsupported": false
+  },
+  {
+    "sku": "FIGURINE-YAK-001",
+    "text": "The figurine is 3.3 inches high.",
+    "unsupported": true
+  },
+  {
+    "sku": "WOOD-HND-001",
+    "text": "A dark brown hand on a black stand.",
+    "unsupported": false
+  },
+  {
+    "sku": "WOOD-HND-001",
+    "text": "A black hand on a dark brown stand.",
+    "unsupported": true
+  },
+  {
+    "sku": "WOOD-HND-001",
+    "text": "A carved wooden hand.",
+    "unsupported": false
+  },
+  {
+    "sku": "WOOD-HND-001",
+    "text": "A carved teak hand.",
+    "unsupported": true
+  }
+]
