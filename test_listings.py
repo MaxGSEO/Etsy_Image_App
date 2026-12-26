@@ -94,6 +94,97 @@ class ListingsTest(unittest.TestCase):
         self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
         return files
 
+    def test_rc22_google_sdk_loopback(self):
+        """Keep Client.send intact. A mocked send bypasses the closed-client check."""
+        import base64
+        import io
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from PIL import Image, ImageDraw
+
+        def png(image):
+            buf = io.BytesIO()
+            image.save(buf, "PNG")
+            return buf.getvalue()
+
+        img = Image.new("RGBA", (800, 800))
+        ImageDraw.Draw(img).ellipse((180, 180, 620, 620), fill="red")
+        upload = self.client.post("/api/upload", data={"preserve_alpha": "true"},
+                                  files={"file": ("circle.png", png(img), "image/png")})
+        image_id = upload.json()["image_id"]
+        plate = base64.b64encode(png(Image.new("RGB", img.size, "green"))).decode()
+        calls = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append((self.path, body["model"], self.headers.get("Api-Revision")))
+                if status == 200:
+                    if operation == "preset":
+                        content = dict(type="image", mime_type="image/png", data=plate)
+                    else:
+                        raw = (dict(observations=[dict(photo=1, detail="Red circle")], question="Size?")
+                               if operation == "observe" else
+                               dict(title=dict(value="Blue cup", sources=["facts.includes"]), questions=[]))
+                        content = dict(type="text", text=json.dumps(raw))
+                    reply = dict(id="loopback", status="completed",
+                                 steps=[dict(type="model_output", content=[content])])
+                else:
+                    reply = dict(error=dict(code=status, message="private test message", status="UNAVAILABLE"))
+                payload = json.dumps(reply).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(server.shutdown)
+        constructor = self.app.genai.Client
+
+        def local(**kwargs):
+            kwargs["http_options"]["base_url"] = f"http://127.0.0.1:{server.server_port}"
+            return constructor(**kwargs)
+
+        preset = dict(target="preset", preset="clean_studio", photo_ids=[image_id],
+                      rect=dict(x=.1, y=.1, width=.8, height=.8), confirmed=True, model=self.app.IMAGE_MODEL)
+        observe = dict(target="observe", photo_ids=[image_id], model="gemini-4-hydrogen")
+        quick = dict(target="quick", field="title", facts=dict(includes="Blue cup"),
+                     confirmed=True, model="gemini-4-hydrogen")
+        # A Mock factory would hold a reference to its return value and hide the bug.
+        with patch.object(self.app, "load_api_key", return_value="offline"), \
+                patch.object(self.app.genai, "Client", new=local), \
+                patch.dict(os.environ, NO_PROXY="127.0.0.1"):
+            for spec, status in [(preset, 200), (observe, 200), (quick, 200), (preset, 503)]:
+                operation = spec["target"]
+                with self.subTest(operation=operation, status=status):
+                    before = len(calls)
+                    res = self.client.post("/api/listings/generate", json=dict(spec, paid=True))
+                    self.assertEqual(len(calls), before + 1, res.text[:220])
+                    self.assertEqual(res.status_code, status, res.text[:220])
+                    receipt = self.receipt_for(res)
+                    if status != 200:
+                        self.assertEqual(receipt["http_status"], status)
+                        self.assertNotIn("private test message", res.text)
+                        continue
+                    self.assertEqual(receipt["provider_id"], "loopback")
+                    if operation == "preset":
+                        self.assertEqual(calls[-1], ("/v1beta/interactions", self.app.IMAGE_MODEL, "2026-05-20"))
+                        with Image.open(self.app.db.OUTPUTS_DIR/res.json()["image_id"]) as result:
+                            self.assertEqual(result.getpixel((0, 0)), (0, 128, 0))
+                            self.assertEqual(result.getpixel((400, 400)), (255, 0, 0))
+                    elif operation == "quick":
+                        self.assertEqual(res.json()["changes"]["title"], "Blue cup")
+                    else:
+                        self.assertEqual(res.json()["observations"][0]["detail"], "Red circle")
+
     def test_rc21_elephant_copy(self):
         import studio_writer as w
         row=json.loads((Path(__file__).parent/"qa/r1/rc21.json").read_text("utf8"))

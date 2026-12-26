@@ -544,7 +544,7 @@ def health():
     return {
         "status": "ok",
         "listing_release": "studio-integration-1",
-        "generation_release": "studio-rc2.1",
+        "generation_release": "studio-rc2.2",
         "pod_enabled": POD_ENABLED,
         "token_configured": token_ok,
         "token_source": token_source,

@@ -3,7 +3,7 @@
 import base64
 import logging
 import re
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from uuid import uuid4
 import json
 from typing import Literal
@@ -35,6 +35,11 @@ def attempt(response, target, provider, model, estimate=None):
         yield row
         row.update(status="success", stage="complete")
     except Exception as exc:
+        # Never persist provider messages, URLs, or exception arguments.
+        if isinstance(exc, RuntimeError) and "client has been closed" in str(exc):
+            row["failure_kind"] = "client_closed"
+        else:
+            row["failure_kind"] = type(exc).__name__[:80]
         code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
         if not row.get("provider_id") and getattr(exc, "headers", None):
             row["provider_id"] = exc.headers.get("x-request-id")
@@ -201,11 +206,10 @@ def generate(req, response, path, client_for, save, extract, image_model, cost):
     response.headers["X-Listing-Model"] = model
     with attempt(response, req.target, provider, model) as receipt:
         if provider == "google":
-            reply = client_for(api_version="v1", timeout_ms=120000, single_attempt=True).interactions.create(
-                model=model, **spec
-            )
-            _usage(receipt, reply)
-            text = reply.output_text
+            with closing(client_for(api_version="v1", timeout_ms=120000, single_attempt=True)) as client:
+                reply = client.interactions.create(model=model, **spec)
+                _usage(receipt, reply)
+                text = reply.output_text
         else:
             text = listings.routed_text(
                 model, spec["input"], spec["response_format"]["schema"], 120, receipt=receipt
@@ -287,8 +291,11 @@ def render(req, response, path, client_for, save, extract, image_model, cost):
         payload = photos.image_request(dict(options=options, prompt=prompt), images)
     with (attempt(response, req.preset, "google", image_model, cost) if remote else nullcontext()) as receipt:
         if remote:
-            reply = client_for(single_attempt=True).interactions.create(model=image_model, **payload)
-            _usage(receipt, reply)
+            # The SDK closes its transport when the parent client is collected.
+            # Keep it alive through dispatch, as in the original Studio generator.
+            with closing(client_for(single_attempt=True)) as client:
+                reply = client.interactions.create(model=image_model, **payload)
+                _usage(receipt, reply)
             receipt["stage"] = "image extraction"
             status = getattr(reply, "status", None)
             if isinstance(status, str) and status.lower() != "completed":
