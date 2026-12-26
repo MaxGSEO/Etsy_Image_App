@@ -94,6 +94,122 @@ class ListingsTest(unittest.TestCase):
         self.assertEqual(self.client.put(self.path, json=self.data).status_code, 200)
         return files
 
+    def test_rc21_elephant_copy(self):
+        import studio_writer as w
+        row=json.loads((Path(__file__).parent/"qa/r1/rc21.json").read_text("utf8"))
+        f=row["facts"]
+        snap=dict(options={"target":"all"},revision=0,evidence=f)
+        result=w.proposal(snap,row["raw"])
+        self.assertEqual(result["warnings"],{})
+        tags=result["changes"]["tags"]
+        self.assertEqual(len(set(map(w.semantic_terms,tags))),13)
+        self.assertTrue(all(len(t)<=20 for t in tags))
+        self.assertEqual(result["tag_shortfall"],0)
+        self.assertEqual(tags,w.proposal(snap,row["raw"])["changes"]["tags"])
+        text=result["changes"]["description"]
+        self.assertEqual(text.count("13.3 cm"),1)
+        self.assertIn("5.24 in",text)
+        self.assertEqual(text,w.selected_description(result,[part["id"] for part in result["parts"]],f,""))
+        self.assertNotIn("facts.size",w.description_sections(text,f))
+        self.assertNotIn("wood grain decor",w.category_phrases({k:v for k,v in f.items() if k!="facts.visual"}))
+        for extra in (" with its own display stand.", " with two ivory tusks.", " with a gift box.", " crafted in teak.", " with its wood grain contrasting against a brass stand."):
+            self.assertTrue(w.warnings_for(row["raw"]["description"]["value"]+extra,f),extra)
+        row["raw"]["description"]["value"]+=" Made of teak."
+        flagged=w.proposal(snap,row["raw"])
+        self.assertIn("description",flagged["warnings"])
+        self.assertIn("Dimensions:",flagged["changes"]["description"])
+        self.assertTrue(flagged["parts"][0]["warnings"])
+        self.assertFalse(next(p["warnings"] for p in flagged["parts"] if p["id"]=="facts.size"))
+        short=w.proposal(dict(options=dict(target="tags"),revision=0,evidence={"facts.includes":"Blue cup"}),
+                         dict(tags=dict(value=["blue cup"],sources=["facts.includes"]),questions=[]))
+        self.assertGreater(short["tag_shortfall"],0)
+
+    def receipt_for(self,r):
+        from contextlib import closing
+        with closing(self.app.db.get_conn()) as conn:
+            row=conn.execute("select receipt from generation_receipts where id=?",
+                             (r.headers["X-Studio-Request"],)).fetchone()
+        return json.loads(row[0])
+
+    def test_rc21_router_receipts(self):
+        import listings, httpx
+        model="google/gemini-helium"
+        body=dict(target="quick",field="title",facts=dict(includes="Blue cup"),model=model,confirmed=True,paid=True)
+        raw=json.dumps(dict(title=dict(value="Blue cup",sources=["facts.includes"]),questions=[]))
+        obj=dict(id="gen-123",usage=dict(cost=.003,prompt_tokens=100,completion_tokens=25,total_tokens=125),
+                 choices=[dict(message=dict(content=raw),finish_reason="stop")])
+        def send():
+            return self.client.post("/api/listings/generate",json=body,headers={"X-Studio-Model":model})
+        with patch.dict(os.environ,OPENROUTER_API_KEY="qa-only"),patch.object(listings.httpx,"post") as remote:
+            remote.return_value=httpx.Response(200,json=obj)
+            res=send()
+            self.assertEqual(res.status_code,200,res.text)
+            usage=self.receipt_for(res)
+            self.assertEqual(usage,json.loads(res.headers["X-Studio-Usage"]))
+            self.assertEqual([usage[k] for k in ("cost_usd","input_tokens","output_tokens","total_tokens","provider_id")],[.003,100,25,125,"gen-123"])
+            self.assertNotIn("Blue cup",json.dumps(usage))
+            obj["choices"][0]["message"]["content"]="not-json"
+            remote.return_value=httpx.Response(200,json=obj)
+            bad=send()
+            self.assertEqual(bad.status_code,502)
+            self.assertEqual(self.receipt_for(bad)["cost_usd"],.003)
+            remote.return_value=httpx.Response(429,json={"error":"private upstream data"})
+            denied=send()
+            self.assertEqual(denied.status_code,429)
+            self.assertNotIn("private",denied.text)
+            self.assertIsNone(self.receipt_for(denied)["cost_usd"])
+            self.assertEqual(remote.call_count,3)
+
+    def test_rc21_clean_studio_contract_and_failures(self):
+        import io
+        from types import SimpleNamespace
+        from PIL import Image,ImageDraw
+        import studio_photos
+        def png(im):
+            buf=io.BytesIO()
+            im.save(buf,"PNG")
+            return buf.getvalue()
+        source=Image.new("RGBA",(800,800))
+        ImageDraw.Draw(source).ellipse((200,200,600,600),fill="red")
+        original=self.client.post("/api/upload",data={"preserve_alpha":"true"},files={"file":("original.png",png(source),"image/png")}).json()
+        req=dict(target="preset",preset="clean_studio",photo_ids=[original["image_id"]],model=self.app.IMAGE_MODEL,
+                 paid=True,confirmed=True,rect=dict(x=.1,y=.1,width=.8,height=.8))
+        def send():
+            return self.client.post("/api/listings/generate",json=req)
+        with patch.object(self.app,"get_genai_client") as client:
+            remote=client.return_value.interactions.create
+            reply=SimpleNamespace(output_image=SimpleNamespace(data=png(Image.new("RGB",(1024,1024),"green"))),
+                id="google-123",usage=SimpleNamespace(total_input_tokens=12,total_output_tokens=100,total_tokens=112))
+            remote.return_value=reply
+            result=send()
+            self.assertEqual(result.status_code,200,result.text)
+            client.assert_called_once_with(single_attempt=True)
+            kwargs=remote.call_args.kwargs
+            self.assertEqual(kwargs["response_modalities"],["text","image"])
+            self.assertEqual(kwargs["generation_config"],{"thinking_level":"medium"})
+            self.assertEqual(kwargs["response_format"]["image_size"],"1K")
+            receipt=self.receipt_for(result)
+            self.assertEqual(receipt["total_tokens"],112)
+            self.assertIsNone(receipt["cost_usd"])
+            self.assertGreater(receipt["estimate_usd"],0)
+            with Image.open(self.app.db.OUTPUTS_DIR/result.json()["image_id"]) as im:
+                self.assertEqual(im.getpixel((400,400)),(255,0,0))
+                self.assertEqual(im.getpixel((0,0)),(0,128,0))
+            with patch.object(studio_photos,"composite",side_effect=ValueError("private")):
+                self.assertEqual(self.receipt_for(send())["stage"],"compositing")
+            reply.steps=[SimpleNamespace(type="user_input",content=[SimpleNamespace(type="image",data=png(source))])]
+            reply.output_image=None
+            self.assertEqual(self.receipt_for(send())["stage"],"image extraction")
+            error=RuntimeError("private provider message")
+            error.code=429
+            remote.side_effect=error
+            res=send()
+            self.assertEqual(res.status_code,429)
+            self.assertEqual(self.receipt_for(res)["stage"],"provider")
+            self.assertEqual(json.loads(res.headers["X-Studio-Usage"])["status"],"failed")
+            self.assertNotIn("private",res.text)
+            self.assertEqual(remote.call_count,4)
+
     def test_r1_ten_drafts_to_archive(self):
         import io, zipfile, hashlib
         from PIL import Image, ImageDraw

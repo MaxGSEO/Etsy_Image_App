@@ -146,9 +146,28 @@ const listing = (() => {
         method, headers: {'Content-Type': 'application/json', ...modelHeaders}, body: JSON.stringify(body),
       });
     } catch {
+      if (path==='/generate' && body?.paid) {
+        $('Usage').hidden=true;
+        throw new Error('Connection lost. Billing is unknown. Check usage before making another request.');
+      }
       throw new Error('Studio could not be reached. Keep this tab open and retry when the connection returns.');
     }
     const value = await res.json().catch(() => ({}));
+    const usage = res.headers.get('X-Studio-Usage');
+    if (usage) {
+      const r = JSON.parse(usage);
+      const cost = r.cost_usd != null ? 'Provider cost $'+r.cost_usd :
+        r.estimate_usd != null ? 'Estimated $'+r.estimate_usd+' · actual cost unavailable' :
+        r.provider==='chatgpt' ? 'Plan usage' : 'Cost unavailable';
+      $('Usage').textContent = [r.operation, r.model, r.status, cost,
+        r.input_tokens != null ? r.input_tokens+' input tokens' : '',
+        r.output_tokens != null ? r.output_tokens+' output tokens' : '',
+        'Ref '+r.id, r.provider_id, r.persistence==='pending' ? 'Receipt pending' : ''
+      ].filter(Boolean).join(' · ');
+      $('Usage').hidden=false;
+    } else if (path==='/generate' && !res.ok) {
+      $('Usage').hidden=true;
+    }
     if (!res.ok) throw requestError(value.detail);
     return value;
   }
@@ -2653,6 +2672,7 @@ const listing = (() => {
       for(const [label,list] of [['Added',result.added_tags],['Omitted',result.omitted_tags],['Seller questions',result.questions]]) {
         if(list?.length) lines.push('<p>'+label+' · '+escapeHtml(list.join(' / '))+'</p>');
       }
+      if(result.tag_shortfall) lines.push('<p class="r1-warning">Missing '+result.tag_shortfall+' of 13 tags. Confirm more details or add relevant phrases manually.</p>');
       $('Suggestions').innerHTML=lines.join('');
       $('Proposal').showModal();$('Proposal').scrollTop=0;
     });

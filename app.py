@@ -258,6 +258,8 @@ def get_genai_client(api_version: str = "v1beta", timeout_ms: int = 300_000, *, 
     return genai.Client(
         api_key=api_key,
         http_options={"api_version": api_version, "timeout": timeout_ms,
+                      **({"headers": {"Api-Revision": "2026-05-20"}}
+                         if single_attempt and api_version == "v1beta" else {}),
                       **({"retry_options": {"attempts": 1}} if single_attempt else {})},
     )
 
@@ -334,6 +336,8 @@ def _extract_image_from_interaction(interaction) -> Tuple[Optional[bytes], Optio
 
     steps = getattr(interaction, "steps", None) or []
     for step in reversed(steps):
+        if getattr(step, "type", None) in ("user_input", "user", "input", "thought"):
+            continue
         contents = getattr(step, "content", None) or []
         for item in contents:
             if getattr(item, "type", None) == "image" and getattr(item, "data", None):
@@ -540,7 +544,7 @@ def health():
     return {
         "status": "ok",
         "listing_release": "studio-integration-1",
-        "generation_release": "studio-r1-11",
+        "generation_release": "studio-rc2.1",
         "pod_enabled": POD_ENABLED,
         "token_configured": token_ok,
         "token_source": token_source,

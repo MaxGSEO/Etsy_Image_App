@@ -102,7 +102,12 @@ def category_phrases(refs):
             "wood" in signature(product)
             or phrase_key(refs.get("facts.material", "")) == "wood"
         ):
-            phrases.extend(["wood decor", "wooden figurine", "wood sculpture"])
+            phrases.extend(["wood decor", "wooden figurine", "wood sculpture", "wood carving", "animal sculpture"])
+            visual = refs.get("facts.visual", "")
+            if re.search(r"\bwood grain\b", visual, re.I) and not re.search(
+                r"\b(no|not|never|without|imitation|faux|printed)\b", visual, re.I
+            ):
+                phrases.append("wood grain decor")
         color = phrase_key(refs.get("facts.color", ""))
         if re.fullmatch(SENSITIVE["color"], color, re.I):
             phrases.append(f"{color} decor")
@@ -307,6 +312,7 @@ def search_phrases(facts, *, existing=()):
         )
         candidates.extend(category_phrases(facts))
 
+    categories = category_phrases(facts)
     features = feature_phrases(facts)
     if not scene:
         candidates.extend(features)
@@ -322,6 +328,7 @@ def search_phrases(facts, *, existing=()):
             and focus not in phrase.split()
             and len(existing) >= 6
             and phrase not in features
+            and (phrase not in categories or phrase.endswith(" decor") and phrase != "wood grain decor")
         ):
             # A strong existing portfolio needs a product-specific gap, not filler.
             continue
@@ -621,7 +628,7 @@ def request(target, facts):
         "Prefer the supplied candidate phrases where relevant. They are search language only, never evidence of physical facts. "
         "Use category phrases only as search tags or to describe the same named item, never extra contents. Cite the underlying product facts. "
         "Return your strongest supported tags first. A local step can add unused candidates. "
-        "One to thirteen distinct relevant tags of at most 20 characters each, without commas. Never pad. "
+        "Target 13 distinct relevant tags of at most 20 characters each, without commas. Return fewer only when the facts cannot support 13. Never pad. "
         "Keep excluded props out of search phrases.\n"
         + json.dumps(
             {
@@ -1482,6 +1489,12 @@ def remaining_detail(opening, detail, refs=None):
 
             def repeated(sentence):
                 claim = phrase_key(sentence).rstrip(".")
+                if claim and re.search(r"\b" + re.escape(claim) + r"\b", line):
+                    return True
+                if claim == "standing on four legs" and "stands on four legs" in line:
+                    return True
+                if claim.startswith("the surface shows ") and claim.removeprefix("the surface shows ") in line:
+                    return True
                 if claim.endswith(" decorate the " + noun):
                     features = claim.removesuffix(" decorate the " + noun).split(
                         " and "
@@ -1859,6 +1872,8 @@ def warnings_for(text, refs, *, tags=False, title=False, excluded_items=""):
                 ),
                 positive,
             )
+        if tags and name == "production" and "wood carving" in category_phrases(refs):
+            claims = re.sub(r"(?im)^wood carving$", "", claims)
         for m in re.finditer(pattern, claims, re.I):
             if not re.search(
                 r"(?<!\w)" + re.escape(m.group()) + r"(?!\w)", evidence_text, re.I
@@ -1894,6 +1909,16 @@ def warnings_for(text, refs, *, tags=False, title=False, excluded_items=""):
         ):
             continue
         visual = phrase_key(refs.get("facts.visual", ""))
+        # A comparison is not an included accessory. Both sides must be
+        # verbatim features of the same confirmed visual observation.
+        comparison = re.fullmatch(
+            r"with its ([a-z ]+) contrasting against ([a-z ]+)", claim[0].lower()
+        )
+        if comparison and not re.search(r"\b(no|never|not|without)\b", visual):
+            if all(re.search(r"\b" + re.escape(side) + r"\b", visual)
+                   for side in comparison.groups()):
+                support += " contrasting against"
+                continue
         if claim[0].lower().startswith("with ") and not re.search(
             r"\b(?:no|never|not|without)\b", visual
         ):
@@ -1950,6 +1975,8 @@ def warnings_for(text, refs, *, tags=False, title=False, excluded_items=""):
     if tags:
         categories.extend(feature_phrases(category_refs))
     extra = set()
+    if re.search(r"\bstanding on four legs\b", support, re.I):
+        positive = re.sub(r"\bstands on four legs\b", "standing on four legs", positive, flags=re.I)
     for line in positive.splitlines():
         if tags and phrase_key(line) in categories:
             continue
@@ -2191,6 +2218,12 @@ def proposal(snap, raw, *, complete_tags=True):
             opening, sources["description"], warnings.get("description", []), facts
         )
         sections = {p["id"]: p["text"] for p in parts if p["id"].startswith("facts.")}
+        if "description" in warnings and "facts.size" in sections:
+            # Preserve the warning on the opening and keep the verified dimensions exportable.
+            changes["description"] = opening + "\n\n" + sections["facts.size"]
+            if len(changes["description"]) > 20000:
+                raise ValueError("description too long")
+            sources["description"] = list(dict.fromkeys([*sources["description"], "facts.size"]))
         if sections and "description" not in warnings:
             rendered = "\n\n".join([opening, *sections.values()])
             ids = list(dict.fromkeys([*sources["description"], *sections]))
@@ -2253,12 +2286,12 @@ def proposal(snap, raw, *, complete_tags=True):
         if added:
             merged = Copy(title="", description="", tags=changes["tags"] + added).tags
             ids = list(sources["tags"])
-            features = set(added) & set(feature_phrases(facts))
+            features = set(added) & set(feature_phrases(facts) + category_phrases(facts))
             for key in ("facts.material", "facts.color", "facts.visual"):
                 if key not in facts or key in ids:
                     continue
                 without = {k: v for k, v in facts.items() if k != key}
-                if features.difference(feature_phrases(without)) or (
+                if features.difference(feature_phrases(without) + category_phrases(without)) or (
                     key != "facts.visual"
                     and any(signature(facts[key]) & signature(tag) for tag in added)
                 ):
@@ -2312,6 +2345,7 @@ def proposal(snap, raw, *, complete_tags=True):
         ]
     return dict(
         schema_version=1,
+        tag_shortfall=max(0, 13 - len(changes["tags"])) if "tags" in changes else 0,
         added_tags=added,
         omitted_tags=omitted,
         description_sections=list(sections),

@@ -1401,7 +1401,7 @@ def writer_text(req, client, parts, schema):
     return routed_text(model, parts, schema, 150 if req.pipeline == "hydrogen" else 90)
 
 
-def routed_text(model, parts, schema, timeout):
+def routed_text(model, parts, schema, timeout, *, receipt=None):
     content = [p if p["type"] == "text" else {
         "type":"image_url", "image_url":{"url":f"data:{p['mime_type']};base64,{p['data']}"}
     } for p in parts]
@@ -1421,6 +1421,8 @@ def routed_text(model, parts, schema, timeout):
             headers={"Authorization":"Bearer " + token}, timeout=timeout)
     except httpx.RequestError:
         raise HTTPException(502, "OpenRouter request interrupted. Draft unchanged.") from None
+    if receipt is not None:
+        receipt["http_status"] = response.status_code
     if not response.is_success:
         status = response.status_code
         reason = {401:"Check the OpenRouter key.", 402:"Check OpenRouter credits.",
@@ -1428,6 +1430,11 @@ def routed_text(model, parts, schema, timeout):
         raise HTTPException(status if status in (402,429) else 502, reason + " Draft unchanged.")
     try:
         data = response.json()
+        if receipt is not None:
+            usage = data.get("usage") or {}
+            receipt.update(stage="response", provider_id=data.get("id"),
+                           input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
+                           total_tokens=usage.get("total_tokens"), cost_usd=usage.get("cost"))
         choice = data["choices"][0]
         text = choice["message"]["content"]
         if (data.get("error") or choice.get("finish_reason") != "stop"

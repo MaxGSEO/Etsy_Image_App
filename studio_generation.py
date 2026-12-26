@@ -1,6 +1,10 @@
 """Adapt R1 evidence, validation and rendering to Studio's existing generation route."""
 
 import base64
+import logging
+import re
+from contextlib import contextmanager, nullcontext
+from uuid import uuid4
 import json
 from typing import Literal
 import chatgpt_plan
@@ -10,6 +14,61 @@ import db
 import listings
 import studio_writer as writer
 import studio_photos as photos
+
+
+def _usage(receipt, reply):
+    usage = getattr(reply, "usage", None)
+    receipt.update(provider_id=getattr(reply, "id", None),
+                   input_tokens=getattr(usage, "total_input_tokens", None),
+                   output_tokens=getattr(usage, "total_output_tokens", None),
+                   total_tokens=getattr(usage, "total_tokens", None))
+
+
+@contextmanager
+def attempt(response, target, provider, model, estimate=None):
+    # One durable row per dispatch. A crash leaves a pending, never a free, operation.
+    row = dict(id=uuid4().hex, operation=target, provider=provider, model=model,
+               stage="provider", status="pending", estimate_usd=estimate)
+    db.record_generation(row)
+    error_headers = {"X-Studio-Request": row["id"]}
+    try:
+        yield row
+        row.update(status="success", stage="complete")
+    except Exception as exc:
+        code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+        if not row.get("provider_id") and getattr(exc, "headers", None):
+            row["provider_id"] = exc.headers.get("x-request-id")
+        if type(code) is int and 400 <= code <= 599:
+            row.setdefault("http_status", code)
+        if row.get("http_status", 0) < 400 and type(code) is int and 400 <= code <= 599:
+            row["error_status"] = code
+        row["status"] = "failed"
+        status = row.get("http_status")
+        message = f"{target} failed during {row['stage']}"
+        if status and status >= 400:
+            message += f" (HTTP {status})"
+        message += f". No automatic retry. Check usage before retrying. Reference {row['id']}."
+        raise HTTPException(status if status in (402, 429, 503) else 502, message,
+                            headers=error_headers) from None
+    finally:
+        for key in ("input_tokens", "output_tokens", "total_tokens"):
+            if type(row.get(key)) is not int or not 0 <= row[key] < 2**63:
+                row[key] = None
+        price = row.get("cost_usd")
+        if type(price) not in (float, int) or not 0 <= price < 1e9:
+            row["cost_usd"] = None
+        if not isinstance(row.get("provider_id"), str) or not re.fullmatch(
+            r"[A-Za-z0-9_.:/-]{1,256}", row["provider_id"]
+        ):
+            row["provider_id"] = None
+        try:
+            db.record_generation(row)
+        except Exception:
+            logging.error("Could not finalize generation %s", row["id"])
+            row["persistence"] = "pending"
+        response.headers["X-Studio-Request"] = row["id"]
+        response.headers["X-Studio-Usage"] = json.dumps(row, allow_nan=False)
+        error_headers["X-Studio-Usage"] = response.headers["X-Studio-Usage"]
 
 
 class Rectangle(BaseModel):
@@ -99,7 +158,7 @@ def generate(req, response, path, client_for, save, extract, image_model, cost):
                 422, "Sections conflict or have changed. Review the selection."
             ) from None
     if req.target == "preset":
-        return render(req, path, client_for, save, extract, image_model, cost)
+        return render(req, response, path, client_for, save, extract, image_model, cost)
     if req.target == "measure":
         rows = []
         palettes = []
@@ -140,17 +199,18 @@ def generate(req, response, path, client_for, save, extract, image_model, cost):
             )
     response.headers["X-Listing-Provider"] = provider
     response.headers["X-Listing-Model"] = model
-    try:
+    with attempt(response, req.target, provider, model) as receipt:
         if provider == "google":
-            text = (
-                client_for(api_version="v1", timeout_ms=120000, single_attempt=True)
-                .interactions.create(model=model, **spec)
-                .output_text
+            reply = client_for(api_version="v1", timeout_ms=120000, single_attempt=True).interactions.create(
+                model=model, **spec
             )
+            _usage(receipt, reply)
+            text = reply.output_text
         else:
             text = listings.routed_text(
-                model, spec["input"], spec["response_format"]["schema"], 120
+                model, spec["input"], spec["response_format"]["schema"], 120, receipt=receipt
             )
+        receipt["stage"] = "validation"
         raw = json.loads(text)
         if req.target == "observe":
             result = writer.vision_result(
@@ -164,16 +224,9 @@ def generate(req, response, path, client_for, save, extract, image_model, cost):
             snap = dict(options=dict(target=req.field), revision=0, evidence=facts)
             result = writer.proposal(snap, raw)
         return dict(result, model=model, contract=writer.COPY_VERSION)
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(
-            502,
-            "The selected writer returned no usable proposal. No automatic retry. Draft unchanged.",
-        ) from None
 
 
-def render(req, path, client_for, save, extract, image_model, cost):
+def render(req, response, path, client_for, save, extract, image_model, cost):
     if req.preset not in photos.SHOTS or not req.confirmed:
         raise HTTPException(
             422, "Select a preset and confirm photo roles and contents."
@@ -232,39 +285,38 @@ def render(req, path, client_for, save, extract, image_model, cost):
             ) from None
         prompt = photos.image_prompt(options)
         payload = photos.image_request(dict(options=options, prompt=prompt), images)
-        try:
-            reply = client_for(single_attempt=True).interactions.create(
-                model=image_model, **payload
-            )
+    with (attempt(response, req.preset, "google", image_model, cost) if remote else nullcontext()) as receipt:
+        if remote:
+            reply = client_for(single_attempt=True).interactions.create(model=image_model, **payload)
+            _usage(receipt, reply)
+            receipt["stage"] = "image extraction"
+            status = getattr(reply, "status", None)
+            if isinstance(status, str) and status.lower() != "completed":
+                raise ValueError("Incomplete interaction")
             raw, _, _ = extract(reply)
             if not raw:
                 raise ValueError
-            result = photos.composite(original, photos.oriented(raw), options, mask)
-        except HTTPException:
-            raise
-        except Exception:
-            raise HTTPException(
-                502, "Background generation failed. No automatic retry."
-            ) from None
-    else:
-        result = (
-            photos.frame(original, options)
-            if spec["operation"] == "frame"
-            else original
+            receipt["stage"] = "compositing"
+            plate = photos.oriented(raw)
+            if min(plate.size) < 600:
+                raise ValueError("Undersized plate")
+            result = photos.composite(original, plate, options, mask)
+            receipt["stage"] = "storage"
+        else:
+            result = photos.frame(original, options) if spec["operation"] == "frame" else original
+        result.info.clear()
+        saved = save(result, prefix="preset", preserve_alpha=True, product_id=req.sku)
+        return db.create_image_record(
+            image_id=saved["image_id"],
+            width=result.width,
+            height=result.height,
+            product_id=saved["product_id"],
+            parent_id=req.photo_ids[0],
+            operation="generate" if remote else "edit",
+            transparent=result.mode == "RGBA",
+            label=spec["name"],
+            prompt=prompt,
+            model=req.model,
+            image_size="1K" if remote else "",
+            estimated_cost_usd=cost if remote else 0,
         )
-    result.info.clear()
-    saved = save(result, prefix="preset", preserve_alpha=True, product_id=req.sku)
-    return db.create_image_record(
-        image_id=saved["image_id"],
-        width=result.width,
-        height=result.height,
-        product_id=saved["product_id"],
-        parent_id=req.photo_ids[0],
-        operation="generate" if remote else "edit",
-        transparent=result.mode == "RGBA",
-        label=spec["name"],
-        prompt=prompt,
-        model=req.model,
-        image_size="1K" if remote else "",
-        estimated_cost_usd=cost if remote else 0,
-    )

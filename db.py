@@ -53,9 +53,20 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+def record_generation(row):
+    with closing(get_conn()) as conn, conn:
+        conn.execute("""
+            INSERT INTO generation_receipts(id, started_at, receipt) VALUES(?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET receipt=excluded.receipt
+        """, (row["id"], _now_iso(), json.dumps(row, allow_nan=False)))
+
+
 def init_db() -> None:
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     with closing(get_conn()) as conn, conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS generation_receipts (
+            id TEXT PRIMARY KEY, started_at TEXT NOT NULL, receipt TEXT NOT NULL
+        )""")
         # Preserve the legacy ledger before the first operation-journal migration.
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "etsy_attempts" in tables and "etsy_operations" not in tables:

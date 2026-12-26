@@ -313,6 +313,8 @@ def image_request(snap, images):
     parts.append({"type": "text", "text": snap["prompt"]})
     return {
         "input": parts,
+        "response_modalities": ["text", "image"],
+        "generation_config": {"thinking_level": "medium"},
         "response_format": {
             "type": "image",
             "mime_type": "image/png",

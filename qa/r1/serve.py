@@ -38,7 +38,7 @@ import app, uvicorn
 row = json.loads(Path(__file__).with_name("sol_v9_v10.json").read_text("utf8"))[0]
 
 
-def local(model, parts, schema, timeout):
+def local(model, parts, schema, timeout, *, receipt=None):
     if "observations" in schema["properties"]:
         return json.dumps(
             dict(
