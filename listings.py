@@ -280,6 +280,7 @@ class Offer(BaseModel):
 
 
 class Draft(Product):
+    studio: dict | None = None
     editor: EditorSettings = Field(default_factory=EditorSettings)
     market_snapshot_id: str | None = Field(default=None, max_length=80)
     buyer_photos: list[BuyerPhoto] = Field(default_factory=list, max_length=20)
@@ -2495,6 +2496,10 @@ def rehearse(listing_id: UUID, revision: int):
 @router.get("/{listing_id}/pack")
 def pack(listing_id: UUID, revision: int):
     draft, issues = inspect_revision(listing_id, revision)
+    return render_pack(listing_id, revision, draft, issues)
+
+
+def render_pack(listing_id, revision, draft, issues):
     demo = draft.get("simulation") or draft.get("sku") == "TEST-ELEPHANT"
     label = "SIMULATION" if demo else "WORK-IN-PROGRESS" if issues else "MANUAL-REVIEW"
     manifest = dict(status=label, revision=revision, sku=draft.get("sku"), issues=issues, photos=[])

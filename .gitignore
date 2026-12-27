@@ -3,6 +3,8 @@ gemini_token.txt
 .venv/
 __pycache__/
 *.pyc
+web/node_modules/
+web/dist/
 outputs/
 studio.db
 studio.db-wal

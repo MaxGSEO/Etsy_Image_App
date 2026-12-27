@@ -4,6 +4,7 @@ __pycache__
 *.pyc
 gemini_token.txt
 .env
+web
 outputs
 studio.db
 studio.db-wal

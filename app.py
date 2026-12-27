@@ -107,7 +107,7 @@ async def auth_middleware(request: Request, call_next):
             chatgpt_plan.bind(request, model)
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail":exc.detail})
-    if model_request or request.url.path.startswith(("/api/listings", "/api/etsy")):
+    if model_request or request.url.path.startswith(("/api/listings", "/api/etsy", "/api/shared")):
         origin = request.headers.get("origin")
         allowed = {str(request.base_url).rstrip("/")}
         domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
@@ -1311,6 +1311,9 @@ def generate_listing(req: studio_generation.Request | listings.DiscoveryRequest 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-@app.get("/")
+from shared import install
+install(app, generate_listing, model_options, upload_image, STATIC_DIR, _safe_filename)
+
+@app.get("/classic")
 def serve_index():
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "private, no-store"})
