@@ -426,6 +426,35 @@ class ListingsTest(unittest.TestCase):
             router.assert_called_once()
             direct.assert_not_called()
 
+    def test_shop_confirmed_visual_comparison(self):
+        import studio_writer as w
+        import shared
+        refs = {
+            "facts.includes": "Carved wooden elephant",
+            "facts.visual": "The trunk hangs down and curls inward at the tip between two pale tusks. The surface shows medium and dark brown wood grain.",
+            "facts.size": "13.3 cm high, 8.1 cm wide, 12.8 cm deep",
+        }
+        text = ("Two pale tusks flank the hanging trunk on this carved wooden elephant, "
+                "contrasting with the medium and dark brown wood grain across the surface.")
+        self.assertFalse(w.warnings_for(text, refs))
+        for invalid in (text.replace("pale", "gold"), text.replace("Two", "Three"),
+                        text.replace("trunk", "chain"), text.replace("grain","stand"),
+                        text + " Comes with a matching base.", text + " Handmade in Thailand."):
+            self.assertTrue(w.warnings_for(invalid,refs),invalid)
+        self.assertTrue(w.warnings_for(text, {"facts.includes": refs["facts.includes"]}))
+        flags = ["Confirm the contents and accessories."]
+        result = dict(warnings=dict(description=flags, tags=["Check tags."]),
+                      changes=dict(description=text), sources=dict(description=list(refs)),
+                      parts=[dict(id="opening",text=text,sources=list(refs),warnings=flags)])
+        job = dict(state="succeeded",evidence=refs,result=result,revision=1)
+        result["changes"]["description"] += " With a gift box."
+        shared.recheck_description(job)
+        self.assertIn("description",result["warnings"])
+        result["changes"]["description"] = text
+        shared.recheck_description(job)
+        self.assertEqual(result["warnings"], {"tags":["Check tags."]})
+        self.assertEqual(result["changes"]["description"],text)
+
     def test_r1_semantic_controls(self):
         import studio_writer
         cases=json.loads((Path(__file__).parent/"qa/r1/controls.json").read_text("utf8"))

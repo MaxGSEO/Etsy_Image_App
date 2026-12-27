@@ -225,15 +225,66 @@ def save(lid, d):
     return read(lid, result["revision"])
 
 
+def recheck_description(job):
+    """Revisit a blocked, unapplied opening with its original citations only.
+
+    Never replace stored text, broaden the source list or clear another field.
+    Both review and acceptance read through history().
+    """
+    result = job.get("result") or {}
+    warnings = result.get("warnings", {}).get("description")
+    if not warnings or job.get("decision") or job.get("state") != "succeeded":
+        return
+    opening = next((x for x in result.get("parts", []) if x["id"] == "opening"), None)
+    if not opening or opening.get("warnings") != warnings:
+        return
+    if not all(
+        w == "Confirm the contents and accessories."
+        or w.startswith("Check terms absent from the cited facts: ")
+        for w in warnings
+    ):
+        return
+    facts = job["evidence"]
+    full = result["changes"]["description"]
+    if not full.startswith(opening["text"]):
+        return
+    # Run the complete field rules, including repetition, rather than just
+    # suppressing an individual warning based on its label.
+    for value, sources in [
+        (opening["text"], opening["sources"]),
+        (full, result["sources"]["description"]),
+    ]:
+        try:
+            checked = gen.writer.proposal(
+                dict(
+                    evidence=facts,
+                    revision=job["revision"],
+                    options=dict(target="description"),
+                ),
+                dict(description=dict(value=value, sources=sources), questions=[]),
+                complete_tags=False,
+            )
+        except (ValueError, KeyError, TypeError):
+            return
+        if checked["warnings"]:
+            return
+    opening["warnings"] = []
+    del result["warnings"]["description"]
+
+
 def history(lid, kind):
     with db.get_conn() as c:
-        return [
+        rows = [
             json.loads(r[0])
             for r in c.execute(
                 "SELECT data FROM shared_records WHERE listing=? AND kind=? ORDER BY rowid DESC",
                 (str(lid), kind),
             )
         ]
+    if kind == "job":
+        for job in rows:
+            recheck_description(job)
+    return rows
 
 
 def record(key, kind, lid, data):

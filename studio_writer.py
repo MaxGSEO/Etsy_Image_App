@@ -1223,6 +1223,31 @@ def visual_wording(text, refs, title):
     """Normalize only supported visual predicates for local review."""
     visual = phrase_key(refs.get("facts.visual", ""))
     item = phrase_key(refs.get("facts.includes", ""))
+    if not title and not re.search(r"\b(?:no|never|not|without)\b", visual):
+        # A pair flanking a hanging feature is the inverse of "hangs ... between".
+        # Bind the count, modifiers and both nouns to one confirmed sentence.
+        between = re.search(
+            r"(?:^|[.!?] )the ([a-z]+) hangs down(?: and curls inward at the tip)? "
+            r"between (two [a-z ]+)(?:[.!?]|$)", visual
+        )
+        if between:
+            center, pair = between.groups()
+            text = re.sub(
+                r"\b" + re.escape(pair) + r" flank the hanging " + re.escape(center) + r"\b",
+                center + " hangs down between " + pair, text, flags=re.I
+            )
+        # "Contrasting with" compares tones. Do not grant a generic exception
+        # to "with", which can also introduce an unconfirmed accessory.
+        surface = re.search(r"(?:^|[.!?] )the surface shows ([a-z ]+)(?:[.!?]|$)", visual)
+        if surface and re.search(r"\bdark\b", surface[1]):
+            match = re.search(
+                r", contrasting with the " + re.escape(surface[1]) + r" across the surface(?=[.!?]|$)",
+                text, re.I
+            )
+            if match and between and re.search(r"\b(?:light|pale)\b", between[2]):
+                lead = text[:match.start()]
+                if lead.lower().endswith("between " + between[2] + " on this " + item):
+                    text = lead + ", the surface shows " + surface[1] + text[match.end():]
     head, parts = product_parts(refs)
     if head:
         noun = head.split()[-1]
