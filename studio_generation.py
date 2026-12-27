@@ -213,7 +213,8 @@ def generate(req, response, path, client_for, save, extract, image_model, cost):
                 text = reply.output_text
         else:
             text = listings.routed_text(
-                model, spec["input"], spec["response_format"]["schema"], 120, receipt=receipt
+                model, spec["input"], spec["response_format"]["schema"], 120, receipt=receipt,
+                listing_copy=req.target == "quick",
             )
         receipt["stage"] = "validation"
         raw = json.loads(text)

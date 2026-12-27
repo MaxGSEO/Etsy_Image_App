@@ -185,6 +185,60 @@ class ListingsTest(unittest.TestCase):
                     else:
                         self.assertEqual(res.json()["observations"][0]["detail"], "Red circle")
 
+    def test_v13_helium_replay(self):
+        import studio_writer as w
+        case = json.loads(Path(__file__).with_name("qa").joinpath("r1/helium_v12.json").read_text())
+        facts, raw = case["facts"], case["raw"]
+        snap = dict(options=dict(target="all"), revision=7, evidence=facts)
+        result = w.proposal(snap, raw)
+        fields = result["changes"]
+        self.assertFalse(result["warnings"])
+        self.assertEqual(fields["title"], raw["title"]["value"])
+        self.assertTrue(fields["description"].startswith("Between two pale tusks,"))
+        self.assertEqual(fields["description"].count("curls inward"), 1)
+        self.assertIn("at the tip", fields["description"])
+        self.assertIn("medium and dark brown wood grain", fields["description"])
+        self.assertEqual(len(set(map(w.semantic_terms, fields["tags"]))), 13)
+        self.assertEqual(fields["description"], w.selected_description(
+            result, [p["id"] for p in result["parts"]], facts, ""))
+        self.assertFalse(w.warnings_for(fields["description"], facts))
+        current = "The elephant stands on four legs."
+        appended = w.selected_description(result, ["facts.visual"], facts, current)
+        self.assertEqual(appended, current + "\n\nDetail: The surface shows medium and dark brown wood grain.")
+        self.assertEqual(appended, w.selected_description(result, ["facts.visual"], facts, appended))
+        self.assertIn("reason to choose", w.request("all", facts)["input"][0]["text"])
+        raw["description"]["value"] += " Includes a brass base."
+        unsafe = w.proposal(snap, raw)
+        self.assertIn("description", unsafe["warnings"])
+        self.assertIn("brass base", unsafe["changes"]["description"])
+
+    def test_v13_feature_is_not_an_accessory(self):
+        import studio_writer as w
+        facts = {"facts.includes":"Carved wooden elephant",
+                 "facts.visual":"The trunk curls inward."}
+        title = "Carved wooden elephant with curled trunk"
+        self.assertFalse(w.warnings_for(title, facts, title=True))
+        for text in (title+" and a base", title.replace("with", "comes with"),
+                     title.replace("trunk", "tail"), title.replace("with", "includes")):
+            self.assertTrue(w.warnings_for(text, facts, title=True), text)
+        for visual in ("The trunk hangs down.", "The trunk curls inward. No tusks."):
+            self.assertTrue(w.warnings_for(title, {**facts,"facts.visual": visual}, title=True))
+        facts.update({"facts.condition":"Unpainted.", "facts.finish":"Unpainted",
+                      "facts.care":"Keep dry.", "facts.excludes":"Stand"})
+        sections = w.description_sections("A carved wooden elephant.", facts)
+        self.assertEqual(sum("Unpainted" in s for s in sections.values()), 1)
+        self.assertIn("facts.care", sections)
+        self.assertIn("facts.excludes", sections)
+
+    def test_v13_reasoning_scope(self):
+        import listings, httpx
+        with patch.dict(os.environ, OPENROUTER_API_KEY="test-only"), patch.object(listings.httpx, "post") as send:
+            send.return_value = httpx.Response(200, json={"choices":[
+                {"finish_reason":"stop", "message":{"content":"OK"}}]})
+            for model, copy in [("google/gemini-helium",False), ("google/gemini-4-neon",True)]:
+                listings.routed_text(model, [{"type":"text","text":"test"}], None, 30, listing_copy=copy)
+                self.assertNotIn("reasoning", send.call_args.kwargs["json"])
+
     def test_v12_grounded_copy_and_diversity(self):
         import studio_writer as w
         fixture = Path(__file__).parent / "qa/r1/rc21.json"
@@ -334,6 +388,8 @@ class ListingsTest(unittest.TestCase):
             remote.return_value=httpx.Response(200,json=obj)
             res=send()
             self.assertEqual(res.status_code,200,res.text)
+            self.assertEqual(remote.call_args.kwargs["json"]["reasoning"], {"effort":"minimal"})
+            self.assertEqual(res.json()["contract"], 13)
             usage=self.receipt_for(res)
             self.assertEqual(usage,json.loads(res.headers["X-Studio-Usage"]))
             self.assertEqual([usage[k] for k in ("cost_usd","input_tokens","output_tokens","total_tokens","provider_id")],[.003,100,25,125,"gen-123"])

@@ -1,0 +1,55 @@
+{
+  "facts": {
+    "facts.material": "Wood",
+    "facts.color": "Brown",
+    "facts.size": "13.3 cm high, 8.1 cm wide, 12.8 cm deep",
+    "facts.includes": "Carved wooden elephant",
+    "facts.visual": "Standing on four legs. The trunk hangs down and curls inward at the tip between two pale tusks. Dark carved lines outline the eye and ear. Diagonal grooves mark the front legs. The surface shows medium and dark brown wood grain."
+  },
+  "raw": {
+    "title": {
+      "value": "Brown carved wooden elephant figurine with curled trunk, 13.3 cm high",
+      "sources": [
+        "facts.color",
+        "facts.includes",
+        "facts.material",
+        "facts.size",
+        "facts.visual"
+      ]
+    },
+    "description": {
+      "value": "The trunk of this carved wooden elephant hangs down and curls inward between two pale tusks. Dark carved lines outline the eye and ear, while diagonal grooves mark the front legs.",
+      "sources": [
+        "facts.includes",
+        "facts.material",
+        "facts.visual"
+      ]
+    },
+    "tags": {
+      "value": [
+        "wooden elephant",
+        "elephant figurine",
+        "trunk down elephant",
+        "carved elephant",
+        "brown elephant",
+        "tusked elephant",
+        "curled trunk",
+        "animal figurine",
+        "wood carving",
+        "carved wood art",
+        "wood grain decor",
+        "carved animal",
+        "elephant decor"
+      ],
+      "sources": [
+        "facts.color",
+        "facts.includes",
+        "facts.material",
+        "facts.visual"
+      ]
+    },
+    "questions": [
+      "What type of wood is this elephant carved from?"
+    ]
+  }
+}

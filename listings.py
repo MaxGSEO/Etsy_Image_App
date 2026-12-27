@@ -1402,7 +1402,7 @@ def writer_text(req, client, parts, schema):
     return routed_text(model, parts, schema, 150 if req.pipeline == "hydrogen" else 90)
 
 
-def routed_text(model, parts, schema, timeout, *, receipt=None):
+def routed_text(model, parts, schema, timeout, *, receipt=None, listing_copy=False):
     content = [p if p["type"] == "text" else {
         "type":"image_url", "image_url":{"url":f"data:{p['mime_type']};base64,{p['data']}"}
     } for p in parts]
@@ -1414,6 +1414,8 @@ def routed_text(model, parts, schema, timeout, *, receipt=None):
         raise HTTPException(503, "Configure the OpenRouter key in Studio.")
     payload = {"model":model, "messages":[{"role":"user", "content":content}],
                "provider":{"require_parameters":True}}
+    if listing_copy and model == "google/gemini-helium":
+        payload["reasoning"] = {"effort": "minimal"}
     if schema is not None:
         payload["response_format"] = {"type":"json_schema", "json_schema":{
             "name":"studio", "strict":True, "schema":schema}}

@@ -14,7 +14,7 @@ def semantic_terms(tag):
 
 
 DETAILS = ("visual", "use", "finish", "production", "condition", "care", "components")
-COPY_VERSION = 12
+COPY_VERSION = 13
 
 TARGETS = {
     "all": ("title", "description", "tags"),
@@ -603,7 +603,10 @@ def request(target, facts):
         "Title: start with the product. Include the distinguishing color or finish when confirmed and one visible difference. "
         "A useful labelled dimension can follow. Use everyday search wording, one line, at most 140 characters. "
         "Description: write only the opening. Imagine the shopper has narrowed the choice to two similar items. "
-        "Open with the detail a buyer would point to, then the practical significance if explicitly supported. "
+        "Lead with a reason to choose this particular piece. For decorative items, show how two "
+        "visible details work together in one vivid close-up. For functional items, connect a feature "
+        "to a verified use. Never infer a benefit, occasion, recipient, origin or setting. "
+        "Leave secondary observations to the Detail section. Avoid an inventory of visible parts. "
         "Use two short sentences, ideally under 18 words each. Give the second a different job, such as showing scale, contents or a close detail. "
         "Use a natural product phrase in the title. Fold color into that phrase instead of a detached comma fragment. "
         "Prefer active verbs. Avoid strings of clauses joined by contrasting, featuring or showcasing. "
@@ -1228,11 +1231,37 @@ SECTION_LABELS = {k: k.capitalize() for k in (*DETAILS, "excludes", "size")}
 SECTION_LABELS.update(visual="Detail", production="How it was made", components="Parts")
 
 
+def paired_detail(refs):
+    """Keep the product, moving part, direction and pair bound to one observation."""
+    head, parts = product_parts(refs)
+    visual = refs.get("facts.visual", "")
+    if (not head or parts or not re.fullmatch(r"[a-z -]{3,60}", head)
+            or re.search(r"\b(no|not|never|without)\b", visual, re.I)):
+        return
+    match = re.search(
+        r"(?:^|(?<=[.!?]) )The ([a-z]+) hangs down and (curls|curves|turns) "
+        r"inward at the tip between (two [a-z]+(?: [a-z]+)?)\.", visual
+    )
+    if match:
+        part, verb, pair = match.groups()
+        subject = f"the {part} of this {head}"
+        lead = f"Between {pair}, {subject} {verb} inward at the tip."
+        # A model can omit the location qualifier. Restore it from evidence
+        # before removing the repeated sentence from the detail section.
+        short = f"{subject.capitalize()} hangs down and {verb} inward between {pair}."
+        return match[0].strip(), lead, short
+
+
 def visual_wording(text, refs, title):
     """Normalize only supported visual predicates for local review."""
     visual = phrase_key(refs.get("facts.visual", ""))
     item = phrase_key(refs.get("facts.includes", ""))
     if not title and not re.search(r"\b(?:no|never|not|without)\b", visual):
+        # Restore the original relation for validation and section matching.
+        if closeup := paired_detail(refs):
+            original, lead, _ = closeup
+            if text.startswith(lead):
+                text = original + text[len(lead):]
         # A pair flanking a hanging feature is the inverse of "hangs ... between".
         # Bind the count, modifiers and both nouns to one confirmed sentence.
         between = re.search(
@@ -1647,11 +1676,16 @@ def description_sections(opening, facts):
             if confirmed and confirmed <= axes(opening):
                 continue
         key_text = phrase_key(value)
-        if key_text in seen or re.search(
+        # Equivalent seller facts can differ only in terminal punctuation.
+        # Keep separate instructions, exclusions and measurements intact.
+        if field in DETAILS:
+            key_text = key_text.rstrip(".!")
+        if not key_text or (field in DETAILS and key_text in seen) or re.search(
             r"(?<!\w)" + re.escape(key_text) + r"(?!\w)", phrase_key(opening)
         ):
             continue
-        seen.add(key_text)
+        if field in DETAILS:
+            seen.add(key_text)
         label = SECTION_LABELS[field]
         section = label + ": " + value
         if field == "size":
@@ -1965,6 +1999,14 @@ def warnings_for(text, refs, *, tags=False, title=False, excluded_items=""):
             feature = re.sub(r"^(?:a|an|the) ", "", stated)
             head, parts = product_parts(refs)
             before = phrase_key(positive[: claim.start()])
+            # Title normalization maps "curled <part>" to "<part> curls".
+            # Match the entire feature and the cited subject, never a bundle.
+            motion = re.fullmatch(r"([a-z]+) (curls|curves)(?: inward)?", feature)
+            if (title and head and not parts and motion
+                    and re.search(r"\b" + re.escape(head) + r"(?: figurine)?$", before)
+                    and re.search(r"(?:^|\. )the " + motion[1]
+                                  + r" (?:hangs down and )?" + motion[2] + r" inward\b", visual)):
+                continue
             if head and feature.endswith((" motif", " relief")):
                 noun = re.escape(head.split()[-1])
                 if re.search(r"\b" + noun + r"(?: in [a-z]+)?$", before) and (
@@ -2160,8 +2202,17 @@ def selected_description(result, selected, facts, current):
             raise ValueError("conflicting sections")
     blocks = [] if replace or not current else [current]
     for p in chosen:
-        if p["text"] not in current.split("\n\n") or replace:
-            blocks.append(p["text"])
+        text = p["text"]
+        if not replace and current:
+            if text in current.split("\n\n"):
+                continue
+            # Preserve the seller's copy verbatim when appending a detail alone.
+            if p["id"] == "facts.visual" and text.startswith("Detail: "):
+                detail = remaining_detail(current, text.removeprefix("Detail: "), facts)
+                if not detail:
+                    continue
+                text = "Detail: " + detail
+        blocks.append(text)
     value = "\n\n".join(blocks)
     if not value.strip() or len(value) > 20000:
         raise ValueError("invalid description")
@@ -2190,6 +2241,12 @@ def polish_visual_copy(field, value, refs):
             if len(candidate) <= 140 and not warnings_for(candidate, refs, title=True):
                 return candidate
         return value
+    if field == "description" and (closeup := paired_detail(refs)):
+        _, lead, short = closeup
+        if value == short or value.startswith(short + " "):
+            candidate = lead + value[len(short):]
+            if not warnings_for(candidate, refs):
+                return candidate
     # Replace a long, inverted comparison with a shopper's view of the same
     # feature. Use only complete seller predicates from a cited observation.
     visual = refs.get("facts.visual", "")
