@@ -2,16 +2,18 @@
 
 import io
 import base64
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageChops
 import numpy as np
 import cv2
+
+LEGACY_STUDIO = "Set a neutral studio surface and grounded contact shadow."
 
 SHOTS = {
     "clean_studio": dict(
         name="Clean Studio",
         roles=["product"],
         operation="background",
-        instruction="Set a neutral studio surface and grounded contact shadow. Keep the angle, silhouette, finish, markings and defects.",
+        instruction="Set an even neutral studio surface. Leave it free of cast shadows for local lighting. Keep the angle, silhouette, finish, markings and defects.",
     ),
     "detail": dict(
         name="Detail",
@@ -281,13 +283,68 @@ def visual_observations(raw):
     return dict(colors=colors, observations=observations)
 
 
+def contact_shadow(plate, mask, offset=(0, 0)):
+    """Darken the floor at individual support points, not the whole silhouette."""
+    # Compute on a bounded grid. The lower envelope can have several feet at
+    # different depths. Ignore steep sides, the top of gaps and raised parts.
+    small = mask.copy()
+    small.thumbnail((720, 720), Image.Resampling.LANCZOS)
+    solid = np.asarray(small) >= 160
+    h, w = solid.shape
+    ys, xs = np.nonzero(solid)
+    if len(xs) < 12:
+        return plate
+    height = int(ys.max() - ys.min() + 1)
+    scale = max(10, min(height, int(xs.max() - xs.min() + 1)))
+    bottom = h - 1 - solid[::-1].argmax(axis=0)
+    band = max(2, round(scale * 0.022))
+    floor = int(ys.max())
+    # Flat or gently curved runs form a footprint. A raised foot receives
+    # softer light than the nearest foot. Reject tiny, disconnected specks.
+    footprint = np.zeros((h, w), np.float32)
+    occupied = solid.any(axis=0)
+    for x in np.flatnonzero(occupied):
+        y = bottom[x]
+        if y < floor - height * 0.34 or y >= h - 1:
+            continue
+        lo, hi = max(0, x - band), min(w, x + band + 1)
+        adjacent = np.abs(bottom[lo:hi] - y) <= max(2, band * 0.55)
+        if np.count_nonzero(adjacent & occupied[lo:hi]) < band:
+            continue
+        depth = (floor - y) / height
+        footprint[max(0, y-band):y+2, x] = 1 - depth
+    if not footprint.any():
+        return plate
+
+    def soften(sx, sy):
+        return cv2.GaussianBlur(footprint, (0, 0), scale*sx, sigmaY=scale*sy,
+                                borderType=cv2.BORDER_CONSTANT)
+
+    # A narrow core touches the object, a wide penumbra fades into the floor.
+    core = soften(0.012, 0.006)
+    diffuse = soften(0.066, 0.032)
+    ambient = soften(0.13, 0.057)
+    opacity = np.minimum(0.49, 0.39*core + 0.70*diffuse + 0.56*ambient)
+    opacity *= np.clip((np.arange(h)[:, None] - floor + height*.46) / (height*.12), 0, 1)
+    shade = Image.fromarray(np.rint(opacity * 255).astype(np.uint8)).resize(
+        mask.size, Image.Resampling.BILINEAR
+    )
+    # A saved render already contains the subject. Protect its edges too.
+    shade = ImageChops.subtract(shade, mask)
+    plate.paste((0, 0, 0), (*offset, offset[0]+mask.width, offset[1]+mask.height), shade)
+    return plate
+
+
 def composite(original, background, opt, mask):
     w, h = original.size
     size = (max(w, h),) * 2 if opt["framing"] == "square" else (w, h)
     if size[0] * size[1] > 40000000:
         raise ValueError("large plate")
     plate = ImageOps.fit(background.convert("RGB"), size)
-    plate.paste(original, ((size[0] - w) // 2, (size[1] - h) // 2), mask)
+    offset = ((size[0] - w) // 2, (size[1] - h) // 2)
+    if opt["preset_id"] == "clean_studio":
+        contact_shadow(plate, mask, offset)
+    plate.paste(original, offset, mask)
     return plate
 
 

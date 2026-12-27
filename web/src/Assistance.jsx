@@ -72,7 +72,7 @@ function Quote({
   if (!ready) return null;
   return (
     <div className="row quote">
-      <button onClick={request}>{detail ? "Check crop" : "Check price"}</button>
+      <button onClick={request}>{options.saved_studio ? "Preview mask" : detail ? "Check crop" : "Check price"}</button>
       {valid && (
         <>
           <div>
@@ -116,8 +116,8 @@ function Quote({
                 onReady={() => setMaskReady(quote.quote_id)}
               />
               <figcaption>
-                White stays original. Black receives the new background. Check
-                edges before starting.
+                {options.saved_studio ? "White stays unchanged. Check that the mask covers the product."
+                  : "White stays original. Black receives the new background. Check edges before starting."}
               </figcaption>
             </figure>
           )}
@@ -130,7 +130,7 @@ function Quote({
               ? "Create free crop"
               : kind === "copy"
                 ? options.target === "vision" ? "Analyze selected photos" : "Suggest copy"
-                : "Create image"}
+                : options.saved_studio ? "Add shadow for free" : "Create image"}
           </button>
         </>
       )}
@@ -158,6 +158,10 @@ function Shot({ spec, catalog, Photo, ...props }) {
       items.find((item) => item.image_id === selected[i]) || items[0],
   );
   const first = inputs[0];
+  const [savedId, setSavedId] = useState("");
+  const previous = spec.id === "clean_studio"
+    ? (catalog.saved_studio || []).filter(x => x.source_id === first?.image_id) : [];
+  const reuse = previous.find(x => x.image_id === savedId);
   const missing = inputs.findIndex((item) => !item);
   const duplicate = inputs[1] && first?.digest === inputs[1].digest;
   const need = spec.required_checks;
@@ -171,13 +175,14 @@ function Shot({ spec, catalog, Photo, ...props }) {
     inputs: inputs.map(
       (item) => item && { image_id: item.image_id, role: item.role },
     ),
-    framing: square ? "square" : "original",
+    framing: !reuse && square ? "square" : "original",
+    ...(reuse ? { saved_studio: reuse.image_id } : {}),
     ...(bg ? { protection: bounds } : crop ? { crop: bounds } : {}),
     ...checks,
     ...(context ? { context } : {}),
   };
   const ready =
-    spec.enabled &&
+    (spec.enabled || !!reuse) &&
     missing < 0 &&
     !duplicate &&
     need.every((k) => checks[k]) &&
@@ -191,8 +196,19 @@ function Shot({ spec, catalog, Photo, ...props }) {
   }
   return (
     <>
-      <p>{spec.instruction}</p>
-      {!spec.enabled && <p className="warning">{spec.reason}</p>}
+      {!!previous.length && (
+        <label>Studio photo
+          <select value={reuse?.image_id || ""} onChange={e => {setSavedId(e.target.value); check({});}}>
+            <option value="">{spec.enabled ? "New background · Paid" : "New background unavailable"}</option>
+            {previous.map(x => <option key={x.image_id} value={x.image_id}>
+              Add shadow for free · {x.image_id}
+            </option>)}
+          </select>
+        </label>
+      )}
+      {reuse ? <p>Keep this photo and add a contact shadow. The original stays in your library.</p>
+             : <p>{spec.instruction}</p>}
+      {!spec.enabled && !reuse && <p className="warning">{spec.reason}</p>}
       {missing >= 0 && (
         <p className="warning">
           In Photos, assign an upload to{" "}
@@ -210,11 +226,11 @@ function Shot({ spec, catalog, Photo, ...props }) {
           <div>
             <div
               className={
-                "shot-stage" + (square && !crop ? " square-stage" : "")
+                "shot-stage" + (!reuse && square && !crop ? " square-stage" : "")
               }
             >
               <div className="crop-preview">
-                <Photo api={api} id={first.image_id} alt="Original source" />
+                <Photo api={api} id={reuse?.image_id || first.image_id} alt="Original source" />
                 {(crop || bg) && (
                   <span
                     style={{
@@ -256,7 +272,7 @@ function Shot({ spec, catalog, Photo, ...props }) {
             ))}
           </div>
           <div>
-            {!crop && (
+            {!crop && !reuse && (
               <div className="shot-settings">
                 <label>
                   Framing
@@ -647,7 +663,7 @@ function Review({ job, Photo, api, server, run, path, reset, refresh, dirty, vis
                     )}
                     {key === "tags" && result.omitted_tags?.length > 0 && (
                       <small>
-                        Left out accessory-only searches · {result.omitted_tags.join(", ")}
+                        Left out overlapping or accessory-only searches · {result.omitted_tags.join(", ")}
                       </small>
                     )}
                     {key === "tags" && result.added_tags?.length > 0 && (
@@ -792,7 +808,9 @@ export default function Assistance(props) {
                       onClick={() => {setPreset(s.id); setOpen(true);}}
                     >
                       {s.name}
-                      <small>{s.enabled ? modeLabel[s.mode] : "Offline"}</small>
+                      <small>{s.id === "clean_studio" && catalog.saved_studio?.some(photo =>
+                        server.sources.some(src => src.image_id === photo.source_id))
+                        ? "Free shadow available" : s.enabled ? modeLabel[s.mode] : "Offline"}</small>
                     </button>
                   ))}
                 </div>

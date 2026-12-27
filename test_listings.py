@@ -185,6 +185,105 @@ class ListingsTest(unittest.TestCase):
                     else:
                         self.assertEqual(res.json()["observations"][0]["detail"], "Red circle")
 
+    def test_v12_grounded_copy_and_diversity(self):
+        import studio_writer as w
+        fixture = Path(__file__).parent / "qa/r1/rc21.json"
+        facts = json.loads(fixture.read_text("utf8"))["facts"]
+        refs = ["facts.color", "facts.includes", "facts.material", "facts.visual"]
+        tags = ["wooden elephant", "elephant figurine", "carved elephant", "brown elephant",
+                "trunk down elephant", "standing elephant", "tusked elephant", "wood grain elephant",
+                "wood carving", "animal figurine", "carved animal", "elephant decor"]
+        opening = ("Two pale tusks flank the hanging trunk on this carved wooden elephant, contrasting "
+                   "with the medium and dark brown wood grain across the surface. Dark carved lines "
+                   "outline the eye and ear, and diagonal grooves mark the front legs.")
+        raw = dict(title=dict(value="Carved Wooden Elephant, Brown, Curled Trunk, 13.3 cm High",
+                              sources=refs + ["facts.size"]),
+                   description=dict(value=opening, sources=refs),
+                   tags=dict(value=tags, sources=refs), questions=[])
+        snap = dict(options={"target": "all"}, revision=1, evidence=facts)
+        before = json.dumps(raw)
+        result = w.proposal(snap, raw)
+        self.assertEqual(before, json.dumps(raw))
+        self.assertEqual(result, w.proposal(snap, raw))
+        self.assertFalse(result["warnings"])
+        fields = result["changes"]
+        self.assertIn("Elephant Figurine", fields["title"])
+        self.assertEqual(fields["description"].count("between two pale tusks"), 1)
+        self.assertLess(len(fields["description"].split(". ")[0].split()), 19)
+        self.assertEqual(fields["description"], w.selected_description(
+            result, [p["id"] for p in result["parts"]], facts, ""))
+        self.assertEqual(len(set(map(w.semantic_terms, fields["tags"]))), 13)
+        self.assertEqual(tags[:2], fields["tags"][:2])
+        self.assertLessEqual(sum("elephant" in t for t in fields["tags"]),5)
+        self.assertTrue(all(len(t)<=20 for t in fields["tags"]))
+        self.assertNotIn("brown wood decor", w.category_phrases(dict(facts, **{"facts.excludes":"brown"})))
+        self.assertEqual(tags, w.diversify_tags(tags, {"facts.includes":"Unlisted item"}))
+        self.assertEqual(tags, w.diversify_tags(tags, {"facts.includes":"Carved wooden elephant with a stand"}))
+        raw["description"]["value"] += " Includes a brass base."
+        unsafe = w.proposal(snap, raw)
+        self.assertIn("description",unsafe["warnings"])
+        self.assertIn("brass base",unsafe["changes"]["description"])
+
+    def test_studio_shadow_supports_and_unchanged_subject(self):
+        from PIL import Image, ImageDraw
+        import studio_photos as ph
+        mask = Image.new("L",(600,600),0)
+        draw = ImageDraw.Draw(mask)
+        draw.rectangle((100,80,499,330),fill=255)
+        draw.rectangle((100,330,160,495),fill=255)
+        draw.rectangle((439,330,499,455),fill=255)
+        subject = Image.new("RGB",mask.size,"red")
+        background = Image.new("RGB",mask.size,(200,200,200))
+        studio = ph.composite(subject,background,dict(preset_id="clean_studio",framing="original"),mask)
+        for x,y in [(130,495),(470,455)]:
+            self.assertEqual(studio.getpixel((x,y)),(255,0,0))
+            self.assertLess(studio.getpixel((x,y+2))[0],170)
+            self.assertGreater(studio.getpixel((x,y+30))[0],studio.getpixel((x,y+2))[0])
+        for pos in [(300,50),(92,199),(0,0)]:
+            self.assertEqual(studio.getpixel(pos),(200,200,200))
+        lifestyle = ph.composite(subject,background,dict(preset_id="lifestyle",framing="original"),mask)
+        self.assertEqual(lifestyle.getpixel((130,497)),(200,200,200))
+        self.assertEqual(background.getpixel((130,497)),(200,200,200))
+        self.assertEqual(ph.contact_shadow(lifestyle.copy(),mask).tobytes(),studio.tobytes())
+
+    def test_saved_studio_never_dispatches_paid_image(self):
+        import studio_generation as gen
+        from PIL import Image
+        from fastapi import HTTPException, Response
+        import io
+        img = Image.new("RGBA",(600,600),(0,0,0,0))
+        img.paste((255,0,0,255),(150,100,450,470))
+        buf = io.BytesIO()
+        img.save(buf,"PNG")
+        previous = Mock()
+        previous.read_bytes.return_value = buf.getvalue()
+        rows = {"prev.png": dict(operation="generate",review_status="pending",
+                                 parent_id="in.png", prompt=gen.photos.LEGACY_STUDIO),
+                "in.png": dict(operation="upload")}
+        req = gen.Request(target="preset",preset="clean_studio",saved_studio="prev.png",
+                          photo_ids=["in.png"],model="local",paid=False,confirmed=True,
+                          rect=dict(x=.1,y=.1,width=.8,height=.8))
+        provider = Mock(side_effect=AssertionError("Unexpected dispatch"))
+        save = Mock(return_value=dict(image_id="out.png",product_id="demo"))
+        def run():
+            return gen.generate(req,Response(),lambda _:previous,provider,save,Mock(),"remote",.04)
+        with patch.object(gen.db,"get_image_record",side_effect=rows.get), patch.object(
+                gen.db,"create_image_record",side_effect=lambda **kw:kw):
+            result=run()
+            self.assertEqual(result["estimated_cost_usd"],0)
+            self.assertEqual(result["operation"],"edit")
+            req.paid=True
+            with self.assertRaises(HTTPException):
+                run()
+            req.paid=False
+            rows["prev.png"]["parent_id"]="other.png"
+            with self.assertRaises(HTTPException):
+                run()
+            req.preset="lifestyle"
+            with self.assertRaises(HTTPException):
+                run()
+            provider.assert_not_called()
+
     def test_rc21_elephant_copy(self):
         import studio_writer as w
         row=json.loads((Path(__file__).parent/"qa/r1/rc21.json").read_text("utf8"))

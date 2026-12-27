@@ -640,7 +640,18 @@ def install(app, generate, models, upload, static, file):
                 mode="gemini" if remote else "local",
                 reason="Image generation is not connected. Local shots still work.",
             )
+        with db.get_conn() as c:
+            reusable = [
+                dict(image_id=row[0], source_id=row[1])
+                for row in c.execute(
+                    """SELECT i.id, i.parent_id FROM images i JOIN images p ON p.id=i.parent_id
+                   WHERE i.operation='generate' AND i.prompt LIKE ? AND i.review_status!='rejected'
+                   AND i.width=p.width AND i.height=p.height ORDER BY i.rowid DESC""",
+                    (gen.photos.LEGACY_STUDIO + "%",),
+                )
+            ]
         return dict(
+            saved_studio=reusable,
             presets=cfg["presets"],
             looks=["Neutral", "Warm"],
             look=settings()["look"],
@@ -663,12 +674,23 @@ def install(app, generate, models, upload, static, file):
             spec = next(
                 (s for s in info["presets"] if s["id"] == opt["preset_id"]), None
             )
-            check(spec and spec["enabled"], "Preset unavailable.")
+            saved = opt.get("saved_studio")
+            if saved:
+                check(
+                    spec
+                    and spec["id"] == "clean_studio"
+                    and opt.get("inputs")
+                    and dict(image_id=saved, source_id=opt["inputs"][0]["image_id"])
+                    in info["saved_studio"],
+                    "Choose a saved studio photo of this original.",
+                )
+            else:
+                check(spec and spec["enabled"], "Preset unavailable.")
             check(
                 all(opt.get(k) is True for k in spec["required_checks"]),
                 "Confirm shot details.",
             )
-            mode = spec["mode"]
+            mode = "local" if saved else spec["mode"]
             model = cfg["image_model"] if mode == "gemini" else "local"
             price = (
                 f"Estimated USD {cfg['image_estimate']} · variable"
@@ -761,6 +783,7 @@ def install(app, generate, models, upload, static, file):
             data.update(
                 target="preset",
                 preset=spec,
+                saved_studio=opt.get("saved_studio", ""),
                 look=opt["look"],
                 framing=opt["framing"],
                 facts=facts,

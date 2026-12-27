@@ -95,6 +95,7 @@ class Request(BaseModel):
     model: str = ""
     paid: StrictBool = False
     preset: str = ""
+    saved_studio: str = Field(default="", max_length=255)
     rect: Rectangle | None = None
     look: Literal["Neutral", "Warm"] = "Neutral"
     framing: Literal["square", "original"] = "original"
@@ -236,7 +237,15 @@ def render(req, response, path, client_for, save, extract, image_model, cost):
             422, "Select a preset and confirm photo roles and contents."
         )
     spec = photos.shot(req.preset)
-    remote = spec["operation"] == "background"
+    background = spec["operation"] == "background"
+    remote = background and not req.saved_studio
+    if req.saved_studio:
+        saved = db.get_image_record(req.saved_studio)
+        if (req.preset != "clean_studio" or not saved or not req.photo_ids
+                or saved["operation"] != "generate" or saved["parent_id"] != req.photo_ids[0]
+                or saved["review_status"] == "rejected"
+                or not (saved.get("prompt") or "").startswith(photos.LEGACY_STUDIO)):
+            raise HTTPException(422, "Choose a previous Clean Studio shot of this original.")
     authorize(req, image_model if remote else "local", remote)
     if len(req.photo_ids) != len(spec["roles"]):
         raise HTTPException(422, "Check the number and order of photos.")
@@ -271,14 +280,14 @@ def render(req, response, path, client_for, save, extract, image_model, cost):
             round((box.x + box.width) * w),
             round((box.y + box.height) * h),
         )
-        if not remote:
+        if not background:
             if min(area[2] - area[0], area[3] - area[1]) < 600:
                 raise HTTPException(422, "Select at least 600 pixels on each side.")
             original = original.crop(area)
     if not req.rect and spec["operation"] != "frame":
         raise HTTPException(422, "Select a crop or protected product area.")
     prompt = spec["instruction"]
-    if remote:
+    if background:
         options["protection"] = req.rect.model_dump()
         try:
             mask = photos.foreground_mask(original, options)
@@ -288,7 +297,8 @@ def render(req, response, path, client_for, save, extract, image_model, cost):
                 "Cannot isolate the product. Adjust the box or use a transparent cutout.",
             ) from None
         prompt = photos.image_prompt(options)
-        payload = photos.image_request(dict(options=options, prompt=prompt), images)
+        if remote:
+            payload = photos.image_request(dict(options=options, prompt=prompt), images)
     with (attempt(response, req.preset, "google", image_model, cost) if remote else nullcontext()) as receipt:
         if remote:
             # The SDK closes its transport when the parent client is collected.
@@ -309,6 +319,12 @@ def render(req, response, path, client_for, save, extract, image_model, cost):
                 raise ValueError("Undersized plate")
             result = photos.composite(original, plate, options, mask)
             receipt["stage"] = "storage"
+        elif req.saved_studio:
+            previous = photos.oriented(path(req.saved_studio).read_bytes()).convert("RGB")
+            if previous.size != original.size:
+                raise HTTPException(422, "Use a shot with the original framing.")
+            result = photos.contact_shadow(previous, mask)
+            prompt = "Local contact shadow on " + req.saved_studio
         else:
             result = photos.frame(original, options) if spec["operation"] == "frame" else original
         result.info.clear()
@@ -321,7 +337,7 @@ def render(req, response, path, client_for, save, extract, image_model, cost):
             parent_id=req.photo_ids[0],
             operation="generate" if remote else "edit",
             transparent=result.mode == "RGBA",
-            label=spec["name"],
+            label="Clean Studio · contact shadow" if req.saved_studio else spec["name"],
             prompt=prompt,
             model=req.model,
             image_size="1K" if remote else "",

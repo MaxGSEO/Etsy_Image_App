@@ -14,7 +14,7 @@ def semantic_terms(tag):
 
 
 DETAILS = ("visual", "use", "finish", "production", "condition", "care", "components")
-COPY_VERSION = 11
+COPY_VERSION = 12
 
 TARGETS = {
     "all": ("title", "description", "tags"),
@@ -103,6 +103,10 @@ def category_phrases(refs):
             or phrase_key(refs.get("facts.material", "")) == "wood"
         ):
             phrases.extend(["wood decor", "wooden figurine", "wood sculpture", "wood carving", "animal sculpture"])
+            phrases.extend(["wooden animal", "carved wood art"])
+            shade = phrase_key(refs.get("facts.color", ""))
+            if re.fullmatch(SENSITIVE["color"], shade):
+                phrases.append(f"{shade} wood decor")
             visual = refs.get("facts.visual", "")
             if re.search(r"\bwood grain\b", visual, re.I) and not re.search(
                 r"\b(no|not|never|without|imitation|faux|printed)\b", visual, re.I
@@ -599,7 +603,10 @@ def request(target, facts):
         "Title: start with the product. Include the distinguishing color or finish when confirmed and one visible difference. "
         "A useful labelled dimension can follow. Use everyday search wording, one line, at most 140 characters. "
         "Description: write only the opening. Imagine the shopper has narrowed the choice to two similar items. "
-        "Give one concrete reason to choose this one. "
+        "Open with the detail a buyer would point to, then the practical significance if explicitly supported. "
+        "Use two short sentences, ideally under 18 words each. Give the second a different job, such as showing scale, contents or a close detail. "
+        "Use a natural product phrase in the title. Fold color into that phrase instead of a detached comma fragment. "
+        "Prefer active verbs. Avoid strings of clauses joined by contrasting, featuring or showcasing. "
         f"{angle}"
         "Read the opening back without the title. Replace any sentence that could fit every item in the category. "
         "Name the product within 160 characters. Put the feature in context so the reader can picture it. "
@@ -623,6 +630,8 @@ def request(target, facts):
         "Do not target a spare accessory or bare color alone. Cite facts.visual for visual phrases. "
         "Keep distinctive compound names together. Combine a style with its subject before splitting either into generic category tags. "
         "A shade variant is not a new search intent. Attribute each motif to the part that carries it. "
+        "Use the main product noun in at most five of thirteen tags when supported alternatives exist. "
+        "Reserve the rest for other searches such as material plus category, finish, technique and evidenced details. "
         "Each phrase must introduce a distinct buyer intent. Skip shortened repeats, permutations and generic padding. "
         "Prefer the specific product category to broad decor. Avoid isolated words and equivalent forms like wood and wooden. "
         "Prefer the supplied candidate phrases where relevant. They are search language only, never evidence of physical facts. "
@@ -1516,6 +1525,10 @@ def remaining_detail(opening, detail, refs=None):
                 claim = phrase_key(sentence).rstrip(".")
                 if claim and re.search(r"\b" + re.escape(claim) + r"\b", line):
                     return True
+                # The promoted predicate may include a possessive product name.
+                motion = re.fullmatch(r"the ([a-z]+) (?:hangs down and )?((?:curls|curves|turns|hangs|sweeps|wraps|arches|runs|tapers) [a-z -]+)", claim)
+                if motion and f"the {motion[1]} of this {head} {motion[2]}." in line:
+                    return True
                 if claim == "standing on four legs" and "stands on four legs" in line:
                     return True
                 if claim.startswith("the surface shows ") and claim.removeprefix("the surface shows ") in line:
@@ -1553,6 +1566,8 @@ def remaining_detail(opening, detail, refs=None):
             detail = " ".join(
                 x for x in re.split(r"(?<=[.!?])\s+", detail) if not repeated(x)
             )
+            if CARVED_SUBJECT.fullmatch(head) and detail.startswith("Standing on four legs."):
+                detail = f"The {noun} stands on four legs." + detail[len("Standing on four legs."):]
         covered = component_reading(opening, refs) or []
         opening = (
             visual_wording(opening, refs, False).replace(", ", " ")
@@ -2153,6 +2168,96 @@ def selected_description(result, selected, facts, current):
     return value
 
 
+def polish_visual_copy(field, value, refs):
+    """Tighten supported proposals before display, never seller-entered text."""
+    head, parts = product_parts(refs)
+    if not head or parts or refs.get("facts.use") or refs.get("facts.excludes"):
+        return value
+    if field == "title":
+        # Fold detached color fragments into the noun phrase. Add a category
+        # only when that exact product/category pairing is already licensed.
+        chunks = value.split(", ")
+        shade = refs.get("facts.color", "")
+        if (len(chunks) >= 3 and phrase_key(chunks[0]) == head
+                and re.fullmatch(SENSITIVE["color"], shade, re.I)
+                and phrase_key(chunks[1]) == phrase_key(shade)
+                and phrase_key(shade) not in head.split()):
+            main = shade.capitalize() + " " + chunks[0]
+            category = head.split()[-1] + " figurine"
+            if category in category_phrases(refs) and "figurine" not in value.lower():
+                main += " Figurine"
+            candidate = ", ".join([main, *chunks[2:]])
+            if len(candidate) <= 140 and not warnings_for(candidate, refs, title=True):
+                return candidate
+        return value
+    # Replace a long, inverted comparison with a shopper's view of the same
+    # feature. Use only complete seller predicates from a cited observation.
+    visual = refs.get("facts.visual", "")
+    first, _, tail = value.partition(". ")
+    if (field != "description" or len(first.split()) < 20 or not tail
+            or "contrasting" not in first.lower() or "\n" in value
+            or not re.fullmatch(r"[a-z -]{3,60}", head)
+            or re.search(r"\b(?:no|not|never|without)\b", visual, re.I)):
+        return value
+    for sentence in re.split(r"(?<=[.!?])\s+", visual):
+        match = re.fullmatch(
+            r"The ([a-z]+) (hangs|curves|curls|sweeps|wraps|arches|runs|tapers|turns) ([a-z -]+)\.", sentence
+        )
+        if not match or not 5 <= len(sentence.split()) <= 17:
+            continue
+        feature, verb, detail = match.groups()
+        if not re.search(r"\b" + feature + r"\b", first, re.I):
+            continue
+        # Prefer the distinctive motion over a generic "hangs down" preface.
+        action = re.sub(r"^hangs down and (?=(?:curls|curves|turns) )", "", verb+" "+detail)
+        lead = f"The {feature} of this {head} {action}."
+        candidate = lead + " " + tail
+        if len(lead) < len(first) and not warnings_for(candidate, refs):
+            return candidate
+    return value
+
+
+def diversify_tags(tags, refs):
+    """Keep primary searches. Trade excess noun variants for grounded alternatives."""
+    head, parts = product_parts(refs)
+    if not head or parts or scene_parts(refs) or len(tags) < 8:
+        return tags
+    noun = head.split()[-1]
+    limit = max(4, (len(tags) + 2) // 3)
+    result = list(tags)
+    options = list(dict.fromkeys(category_phrases(refs) + feature_phrases(refs)))
+    excluded = semantic_terms(refs.get("facts.excludes", ""))
+    pool = {}
+    for candidate in options:
+        terms = semantic_terms(candidate)
+        if (noun not in signature(candidate) and len(terms) >= 2 and len(candidate) <= 20
+                and not terms & excluded and not warnings_for(candidate, refs, tags=True)):
+            pool.setdefault(terms, candidate)
+    while sum(noun in signature(t) for t in result) > limit:
+        keys = [semantic_terms(t) for t in result]
+        candidates = [i for i in range(2, len(result)) if noun in signature(result[i])]
+        if not candidates:
+            break
+        # Retain distinctive poses, shapes and materials when possible.
+        def redundancy(i):
+            others = set().union(*(keys[:i] + keys[i+1:]))
+            return ("decor" in keys[i], not (keys[i] - others), -len(keys[i]), i)
+        index = max(candidates, key=redundancy)
+        remaining = keys[:index] + keys[index+1:]
+        covered = set().union(*remaining)
+        choices = [k for k in pool if k not in keys and not any(k < other for other in remaining)]
+        if not choices:
+            break
+        best = max(choices, key=lambda k: (
+            len((k - covered) - GENERAL_TERMS), len(k & (keys[index] - covered)),
+            len(k - covered), len(k), -sum(overlap_cost(k, other) for other in remaining)
+        ))
+        result[index] = pool.pop(best)
+    if result != tags and not warnings_for("\n".join(result), refs, tags=True):
+        return result
+    return tags
+
+
 def proposal(snap, raw, *, complete_tags=True):
     facts = snap["evidence"]
     fields = TARGETS[snap["options"]["target"]]
@@ -2231,6 +2336,8 @@ def proposal(snap, raw, *, complete_tags=True):
             issues.append("Confirm what the buyer will receive.")
         if issues:
             warnings[field] = issues
+        if complete_tags and not issues and field in ("description", "title") and not facts.get("facts.excludes"):
+            value = polish_visual_copy(field, value, refs)
         changes[field] = value
         sources[field] = ids
     # Keep the submitted order. Validate before expanding evidence so an
@@ -2332,6 +2439,16 @@ def proposal(snap, raw, *, complete_tags=True):
             else:
                 changes["tags"] = merged
                 sources["tags"] = ids
+    if complete_tags and "tags" in changes and "tags" not in warnings:
+        cited = {k: facts[k] for k in sources["tags"]}
+        if "facts.excludes" in facts:
+            cited["facts.excludes"] = facts["facts.excludes"]
+        previous = changes["tags"]
+        diverse = diversify_tags(previous, cited)
+        if diverse != previous:
+            omitted.extend(t for t in previous if t not in diverse and t not in added)
+            added = [t for t in diverse if t not in previous or t in added]
+            changes["tags"] = diverse
     # Keep the interview private and tied to an editable seller field.
     missing = next(
         (
